@@ -224,6 +224,7 @@ public class RunSimulator
     private int _goldBeforeCombat;
     private int _lastKnownHp;
     private readonly HeadlessCardSelector _cardSelector = new();
+    private IDisposable? _cardSelectorScope;
     // Pending bundle selection (Scroll Boxes: pick 1 of N packs)
     private IReadOnlyList<IReadOnlyList<CardModel>>? _pendingBundles;
     private TaskCompletionSource<IEnumerable<CardModel>>? _pendingBundleTcs;
@@ -278,7 +279,8 @@ public class RunSimulator
             Log("Entered Act 0");
 
             // Register card selector for cards that need player choice
-            CardSelectCmd.UseSelector(_cardSelector);
+            _cardSelectorScope?.Dispose();
+            _cardSelectorScope = CardSelectCmd.UseSelector(_cardSelector);
             LocPatches._bundleSimRef = this;
 
             // Now we should be at the map — detect decision point
@@ -308,6 +310,36 @@ public class RunSimulator
         field?.SetValue(obj, value);
     }
 
+    private static bool TryCallRelicInternal(Player player, string methodName, RelicModel relic)
+    {
+        var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        foreach (var method in player.GetType().GetMethods(flags).Where(m => m.Name == methodName))
+        {
+            var parameters = method.GetParameters();
+            var values = new object?[parameters.Length];
+            var canCall = true;
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                var pType = parameters[i].ParameterType;
+                if (pType.IsAssignableFrom(typeof(RelicModel)))
+                    values[i] = relic;
+                else if (pType == typeof(bool))
+                    values[i] = true;
+                else if (parameters[i].HasDefaultValue)
+                    values[i] = parameters[i].DefaultValue;
+                else
+                {
+                    canCall = false;
+                    break;
+                }
+            }
+            if (!canCall) continue;
+            method.Invoke(player, values);
+            return true;
+        }
+        return false;
+    }
+
     public Dictionary<string, object?> SetPlayer(Dictionary<string, System.Text.Json.JsonElement> args)
     {
         try
@@ -327,14 +359,25 @@ public class RunSimulator
                 var list = GetBackingList<RelicModel>(player, "_relics");
                 if (list != null)
                 {
-                    list.Clear();
+                    foreach (var relic in list.ToList())
+                    {
+                        if (!TryCallRelicInternal(player, "RemoveRelicInternal", relic))
+                            list.Remove(relic);
+                    }
                     foreach (var rEl in relicsEl.EnumerateArray())
                     {
                         var id = rEl.GetString();
                         if (id == null) continue;
                         var model = ModelDb.GetById<RelicModel>(new ModelId("RELIC", id));
-                        if (model != null) list.Add(model.ToMutable());
+                        if (model != null)
+                        {
+                            var relic = model.ToMutable();
+                            if (!TryCallRelicInternal(player, "AddRelicInternal", relic))
+                                list.Add(relic);
+                        }
                     }
+                    RunManager.Instance.FinalizeStartingRelics().GetAwaiter().GetResult();
+                    _syncCtx.Pump();
                 }
             }
             if (args.TryGetValue("deck", out var deckEl))
@@ -513,7 +556,8 @@ public class RunSimulator
 
             CombatManager.Instance.TurnStarted += _ => _turnStarted.Set();
             CombatManager.Instance.CombatEnded += _ => _combatEnded.Set();
-            CardSelectCmd.UseSelector(_cardSelector);
+            _cardSelectorScope?.Dispose();
+            _cardSelectorScope = CardSelectCmd.UseSelector(_cardSelector);
             LocPatches._bundleSimRef = this;
 
             var savedRoom = _runState.CurrentRoom;
@@ -1253,8 +1297,19 @@ public class RunSimulator
 
         try
         {
+            var deckBefore = player.Deck?.Cards?.Count(c => c != null) ?? 0;
+            var purchasedCard = entry.CreationResult?.Card;
             entry.OnTryPurchaseWrapper(merchantRoom.Inventory).GetAwaiter().GetResult();
             _syncCtx.Pump();
+            var deckAfter = player.Deck?.Cards?.Count(c => c != null) ?? 0;
+            if (deckAfter == deckBefore && purchasedCard != null && player.Deck != null)
+            {
+                var canonical = ModelDb.GetById<CardModel>(purchasedCard.Id);
+                var cardToAdd = canonical != null && _runState != null
+                    ? _runState.CreateCard(canonical, player)
+                    : purchasedCard;
+                player.Deck.AddInternal(cardToAdd, silent: true);
+            }
             Log($"Bought card: {entry.CreationResult?.Card?.GetType().Name ?? "?"} for {entry.Cost}g");
         }
         catch (Exception ex) { return Error($"Buy card failed: {ex.Message}"); }
@@ -1389,6 +1444,16 @@ public class RunSimulator
             .ToArray();
 
         Log($"Card selection: indices [{string.Join(",", indices)}]");
+        var shopRemovalCards = new List<CardModel>();
+        var shopDeckCountBefore = -1;
+        if (_runState?.CurrentRoom is MerchantRoom)
+        {
+            var deckCards = player.Deck?.Cards?.Where(c => c != null).ToList() ?? new List<CardModel>();
+            shopDeckCountBefore = deckCards.Count;
+            foreach (var i in indices)
+                if (i >= 0 && i < deckCards.Count)
+                    shopRemovalCards.Add(deckCards[i]);
+        }
         _cardSelector.ResolvePendingByIndices(indices);
         _syncCtx.Pump();
         WaitForActionExecutor();
@@ -1412,6 +1477,16 @@ public class RunSimulator
             Thread.Sleep(200);
             _syncCtx.Pump();
             WaitForActionExecutor();
+            var shopDeckCountAfter = player.Deck?.Cards?.Count(c => c != null) ?? 0;
+            if (shopRemovalCards.Count > 0 && shopDeckCountAfter == shopDeckCountBefore)
+            {
+                var deckList = player.Deck != null ? GetBackingList<CardModel>(player.Deck, "_cards") : null;
+                foreach (var card in shopRemovalCards)
+                {
+                    _runState?.RemoveCard(card);
+                    deckList?.Remove(card);
+                }
+            }
             Log("Card selection in shop (card removal), refreshing shop state");
         }
 
@@ -3622,6 +3697,17 @@ public class RunSimulator
         {
             if (RunManager.Instance.IsInProgress)
                 RunManager.Instance.CleanUp(graceful: true);
+            var flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            foreach (var field in typeof(CardSelectCmd).GetFields(flags))
+            {
+                if (field.IsInitOnly) continue;
+                var fieldName = field.Name.ToLowerInvariant();
+                var typeName = field.FieldType.Name.ToLowerInvariant();
+                if (fieldName.Contains("selector") || typeName.Contains("selector"))
+                    field.SetValue(null, null);
+            }
+            _cardSelectorScope?.Dispose();
+            _cardSelectorScope = null;
             _runState = null;
         }
         catch (Exception ex)
