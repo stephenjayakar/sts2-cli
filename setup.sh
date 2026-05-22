@@ -9,11 +9,11 @@
 #   ./setup.sh                    # Auto-detect Steam path
 #   ./setup.sh /path/to/game      # Manual game directory
 
-set -e
+set -euo pipefail
 
 # ── Locate game directory ──
 
-GAME_DIR="$1"
+GAME_DIR="${1:-}"
 
 if [ -z "$GAME_DIR" ]; then
     # Auto-detect based on platform
