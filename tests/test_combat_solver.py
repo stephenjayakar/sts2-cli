@@ -42,6 +42,9 @@ def test_scenario_loader_rejects_required_and_malformed_fields():
     with pytest.raises(ScenarioError, match="player.potions"):
         parse_scenario(_base_scenario(player={"potions": [None]}))
 
+    with pytest.raises(ScenarioError, match="combat.enemy_hp"):
+        parse_scenario(_base_scenario(combat={"encounter": "SHRINKER_BEETLE_WEAK", "enemy_hp": [0]}))
+
 
 def test_scenario_setup_reaches_combat_play():
     scenario = parse_scenario(
@@ -60,6 +63,25 @@ def test_scenario_setup_reaches_combat_play():
         state = setup_scenario(scenario, client=client)
     assert state["decision"] == "combat_play"
     assert state["enemies"]
+
+
+def test_scenario_setup_can_override_enemy_hp():
+    scenario = parse_scenario(
+        _base_scenario(
+            name="enemy_hp",
+            player={
+                "hp": 65,
+                "max_hp": 80,
+                "deck": ["STRIKE_R", "STRIKE_R", "DEFEND_R", "DEFEND_R", "BASH"],
+                "relics": ["BURNING_BLOOD"],
+                "potions": [],
+            },
+            combat={"encounter": "SHRINKER_BEETLE_WEAK", "enemy_hp": [12]},
+        )
+    )
+    with HeadlessClient() as client:
+        state = setup_scenario(scenario, client=client)
+    assert state["enemies"][0]["hp"] == 12
 
 
 def test_enumerate_legal_actions_includes_targeted_self_and_end_turn():

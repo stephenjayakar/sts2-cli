@@ -62,6 +62,7 @@ class PlayerSpec:
 class CombatSpec:
     encounter: str
     draw_order: Optional[List[str]] = None
+    enemy_hp: Optional[List[int]] = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,7 @@ class SolverSpec:
     objective: str = "minimize_hp_loss_then_win_fast"
     algorithm: str = "beam"
     beam_width: int = 200
+    incumbent_actions: Optional[List[Dict[str, Any]]] = None
 
 
 @dataclass(frozen=True)
@@ -158,9 +160,19 @@ def _load_player(data: Dict[str, Any]) -> PlayerSpec:
 
 def _load_combat(data: Dict[str, Any]) -> CombatSpec:
     combat = _require_mapping(data.get("combat"), "combat")
+    enemy_hp = None
+    if "enemy_hp" in combat:
+        value = combat["enemy_hp"]
+        if (
+            not isinstance(value, list)
+            or any(not isinstance(v, int) or isinstance(v, bool) or v <= 0 for v in value)
+        ):
+            raise ScenarioError("combat.enemy_hp must be an array of positive integers")
+        enemy_hp = list(value)
     return CombatSpec(
         encounter=_require_str(combat, "encounter", "combat"),
         draw_order=_optional_string_array(combat, "draw_order", "combat", "CARD"),
+        enemy_hp=enemy_hp,
     )
 
 
@@ -177,6 +189,12 @@ def _load_solver(data: Dict[str, Any]) -> SolverSpec:
     algorithm = solver.get("algorithm", "beam")
     if not isinstance(algorithm, str) or not algorithm:
         raise ScenarioError("solver.algorithm must be a non-empty string")
+    incumbent_actions = None
+    if "incumbent_actions" in solver:
+        value = solver["incumbent_actions"]
+        if not isinstance(value, list) or any(not isinstance(a, dict) for a in value):
+            raise ScenarioError("solver.incumbent_actions must be an array of action objects")
+        incumbent_actions = [dict(a) for a in value]
     return SolverSpec(
         max_depth=_optional_nonnegative_int(solver, "max_depth", "solver", 40),
         max_branches=_optional_nonnegative_int(solver, "max_branches", "solver", 2000),
@@ -185,6 +203,7 @@ def _load_solver(data: Dict[str, Any]) -> SolverSpec:
         objective=objective,
         algorithm=algorithm,
         beam_width=_optional_positive_int(solver, "beam_width", "solver", 200),
+        incumbent_actions=incumbent_actions,
     )
 
 

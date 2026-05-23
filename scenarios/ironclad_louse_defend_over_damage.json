@@ -1,0 +1,27 @@
+{
+  "name": "ironclad_louse_defend_over_damage",
+  "character": "Ironclad",
+  "ascension": 0,
+  "seed": "scenario_ironclad_louse_defend_over_damage",
+  "player": {
+    "hp": 20,
+    "max_hp": 80,
+    "gold": 0,
+    "deck": ["BLUDGEON", "IMPERVIOUS", "STRIKE_R", "DEFEND_R", "BASH"],
+    "relics": ["BURNING_BLOOD"],
+    "potions": []
+  },
+  "combat": {
+    "encounter": "LOUSE_PROGENITOR_NORMAL",
+    "enemy_hp": [40]
+  },
+  "solver": {
+    "algorithm": "exact",
+    "max_depth": 10,
+    "max_branches": 0,
+    "workers": 4,
+    "beam_width": 8,
+    "timeout_seconds": 20,
+    "objective": "minimize_hp_loss_then_win_fast"
+  }
+}

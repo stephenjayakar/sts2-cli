@@ -13,6 +13,18 @@ do
 
 Expected: `Completed: 5/5` for every character.
 
+## Combat Reports
+
+- Combat solver results can be visualized with `python/visualize_combat_results.py`.
+- After solving a meaningful combat scenario, generally generate an HTML report under `artifacts/` and open it for inspection.
+- Example:
+
+```bash
+python3 python/solve_combat.py scenarios/<scenario>.json --exact --json-only > /tmp/<scenario>.json
+python3 python/visualize_combat_results.py /tmp/<scenario>.json -o artifacts/<scenario>_strategy_visualizer.html --title "<Scenario> Exact Strategy"
+open artifacts/<scenario>_strategy_visualizer.html
+```
+
 ## Localization
 
 - Always use the game's official Chinese translations (from `localization_zhs/`)

@@ -186,6 +186,15 @@ class Program
                 return sim.SetDrawOrder(cards);
             }
 
+            case "set_enemy_hp":
+            {
+                var hp = new List<int>();
+                if (cmd.TryGetProperty("hp", out var hpArr))
+                    foreach (var h in hpArr.EnumerateArray())
+                        hp.Add(h.GetInt32());
+                return sim.SetEnemyHp(hp);
+            }
+
             case "write_continue_save":
             {
                 var outputPath = cmd.TryGetProperty("path", out var op) ? op.GetString() : null;

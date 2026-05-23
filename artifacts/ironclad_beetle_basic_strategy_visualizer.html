@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ironclad Beetle Strategy Ranking</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17140f;
+      --muted: #6f675c;
+      --line: #d9d1c3;
+      --paper: #fbf7ef;
+      --panel: #fffdf8;
+      --accent: #b33b25;
+      --accent-2: #1f6b5b;
+      --wash: #ece3d2;
+      --shadow: 0 18px 50px rgba(48, 36, 20, .12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        linear-gradient(135deg, rgba(179,59,37,.10), transparent 34%),
+        linear-gradient(0deg, rgba(31,107,91,.08), transparent 45%),
+        var(--paper);
+      font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: .22;
+      background-image: radial-gradient(var(--line) .7px, transparent .7px);
+      background-size: 8px 8px;
+    }
+    main { width: min(1180px, calc(100vw - 32px)); margin: 0 auto; padding: 42px 0; position: relative; }
+    header { border-bottom: 2px solid var(--ink); padding-bottom: 24px; margin-bottom: 24px; }
+    h1 { font-size: clamp(34px, 6vw, 76px); line-height: .92; margin: 0; max-width: 980px; letter-spacing: 0; }
+    .sub { color: var(--muted); font-size: 17px; max-width: 780px; margin: 16px 0 0; }
+    .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 22px 0 26px; }
+    .metric { background: var(--panel); border: 1px solid var(--line); padding: 16px; box-shadow: var(--shadow); }
+    .metric b { display: block; font-size: 28px; }
+    .metric span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+    .layout { display: grid; grid-template-columns: 430px minmax(0, 1fr); gap: 18px; align-items: start; }
+    .rank-list { display: grid; gap: 10px; position: sticky; top: 18px; }
+    .rank-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 44px minmax(0,1fr) 96px 58px;
+      gap: 10px;
+      align-items: center;
+      text-align: left;
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      padding: 12px;
+      cursor: pointer;
+      box-shadow: 0 8px 18px rgba(48,36,20,.06);
+    }
+    .rank-row:hover, .rank-row.active { border-color: var(--ink); transform: translateY(-1px); }
+    .rank { font: 700 14px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }
+    .row-main strong, .row-main small { display: block; min-width: 0; overflow-wrap: anywhere; }
+    .row-main small { color: var(--muted); margin-top: 4px; }
+    .damage-cell { display: grid; gap: 5px; }
+    .damage-number { font-weight: 800; }
+    .bar { height: 8px; border: 1px solid var(--line); background: var(--wash); overflow: hidden; }
+    .bar span { display: block; height: 100%; background: var(--accent); }
+    .badge { font-size: 12px; font-weight: 800; border: 1px solid var(--line); padding: 5px 7px; text-align: center; }
+    .badge.win { color: var(--accent-2); border-color: var(--accent-2); }
+    .badge.open { color: var(--muted); }
+    .detail { display: none; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); padding: 22px; }
+    .detail.active { display: block; }
+    .eyebrow { margin: 0 0 8px; color: var(--accent); font: 800 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: .12em; }
+    h2 { font-size: 32px; line-height: 1.05; margin: 0 0 16px; letter-spacing: 0; }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .metrics span { background: var(--wash); padding: 10px; color: var(--muted); }
+    .metrics b { color: var(--ink); font-size: 20px; display: block; }
+    .timeline { display: grid; gap: 12px; margin-top: 22px; }
+    .turn { border-top: 1px solid var(--line); padding-top: 14px; }
+    .turn h4 { margin: 0 0 8px; font-size: 15px; }
+    ol, ul { margin: 0; padding-left: 22px; }
+    li { margin: 6px 0; }
+    .trace { margin-top: 22px; padding-top: 18px; border-top: 2px solid var(--ink); }
+    .trace h3 { margin: 0 0 10px; }
+    @media (max-width: 880px) {
+      main { width: min(100vw - 22px, 680px); padding-top: 24px; }
+      .summary, .layout, .metrics { grid-template-columns: 1fr; }
+      .rank-list { position: static; }
+      .rank-row { grid-template-columns: 34px minmax(0,1fr); }
+      .damage-cell, .badge { grid-column: 2; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Ironclad Beetle Strategy Ranking</h1>
+    <p class="sub">Ranked combat action lines by victory, actual HP loss, turn count, action count, and solver score. Select a row to inspect actions and enemy turn traces.</p>
+  </header>
+  <section class="summary" aria-label="Summary metrics">
+    <div class="metric"><b>5</b><span>Strategies</span></div>
+    <div class="metric"><b>3</b><span>Victories</span></div>
+    <div class="metric"><b>2</b><span>Best Damage</span></div>
+    <div class="metric"><b>Optimal: Strike setup, Bash + Defend, finish with Strikes</b><span>Top Line</span></div>
+  </section>
+  <section class="layout">
+    <nav class="rank-list" aria-label="Strategy ranking">
+      
+            <button class="rank-row" data-index="0" aria-label="Show Optimal: Strike setup, Bash + Defend, finish with Strikes">
+              <span class="rank">#1</span>
+              <span class="row-main">
+                <strong>Optimal: Strike setup, Bash + Defend, finish with Strikes</strong>
+                <small>replayed · 3 turns · ending HP 69</small>
+              </span>
+              <span class="damage-cell">
+                <span class="damage-number">2</span>
+                <span class="bar" aria-hidden="true"><span style="width:13%"></span></span>
+              </span>
+              <span class="badge win">Win</span>
+            </button>
+            
+            <button class="rank-row" data-index="1" aria-label="Show All attack: no block on turn 2">
+              <span class="rank">#2</span>
+              <span class="row-main">
+                <strong>All attack: no block on turn 2</strong>
+                <small>replayed · 3 turns · ending HP 64</small>
+              </span>
+              <span class="damage-cell">
+                <span class="damage-number">7</span>
+                <span class="bar" aria-hidden="true"><span style="width:47%"></span></span>
+              </span>
+              <span class="badge win">Win</span>
+            </button>
+            
+            <button class="rank-row" data-index="2" aria-label="Show Delay Bash until turn 3">
+              <span class="rank">#3</span>
+              <span class="row-main">
+                <strong>Delay Bash until turn 3</strong>
+                <small>replayed · 3 turns · ending HP 64</small>
+              </span>
+              <span class="damage-cell">
+                <span class="damage-number">7</span>
+                <span class="bar" aria-hidden="true"><span style="width:47%"></span></span>
+              </span>
+              <span class="badge win">Win</span>
+            </button>
+            
+            <button class="rank-row" data-index="3" aria-label="Show Turn 1 defend once, then attack">
+              <span class="rank">#4</span>
+              <span class="row-main">
+                <strong>Turn 1 defend once, then attack</strong>
+                <small>replayed · 3 turns · ending HP 63</small>
+              </span>
+              <span class="damage-cell">
+                <span class="damage-number">2</span>
+                <span class="bar" aria-hidden="true"><span style="width:13%"></span></span>
+              </span>
+              <span class="badge open">Open</span>
+            </button>
+            
+            <button class="rank-row" data-index="4" aria-label="Show Block-heavy opener, slower finish">
+              <span class="rank">#5</span>
+              <span class="row-main">
+                <strong>Block-heavy opener, slower finish</strong>
+                <small>replayed · 4 turns · ending HP 50</small>
+              </span>
+              <span class="damage-cell">
+                <span class="damage-number">15</span>
+                <span class="bar" aria-hidden="true"><span style="width:100%"></span></span>
+              </span>
+              <span class="badge open">Open</span>
+            </button>
+            
+    </nav>
+    <section aria-live="polite">
+      
+            <article class="detail active" data-detail="0">
+              <div class="detail-head">
+                <p class="eyebrow">Rank #1</p>
+                <h2>Optimal: Strike setup, Bash + Defend, finish with Strikes</h2>
+                <div class="metrics">
+                  <span><b>2</b> actual damage</span>
+                  <span><b>69</b> ending HP</span>
+                  <span><b>3</b> turns</span>
+                  <span><b>10</b> actions</span>
+                </div>
+              </div>
+              <div class="timeline"><section class="turn"><h4>Turn 1</h4><ol><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>End turn</li><li>Play Bash -&gt; enemy 0</li><li>Play Defend -&gt; self</li><li>End turn</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li></ol></section></div>
+              <div class="trace">
+                <h3>Enemy Trace</h3>
+                <ul><li><b>Turn 1</b>: enemy intent DebuffStrong; player 65 HP / 0 block -> 65 HP / 0 block, 0 damage</li><li><b>Turn 2</b>: enemy intent Attack 7; player 65 HP / 5 block -> 63 HP / 0 block, 2 damage</li></ul>
+              </div>
+            </article>
+            
+            <article class="detail " data-detail="1">
+              <div class="detail-head">
+                <p class="eyebrow">Rank #2</p>
+                <h2>All attack: no block on turn 2</h2>
+                <div class="metrics">
+                  <span><b>7</b> actual damage</span>
+                  <span><b>64</b> ending HP</span>
+                  <span><b>3</b> turns</span>
+                  <span><b>9</b> actions</span>
+                </div>
+              </div>
+              <div class="timeline"><section class="turn"><h4>Turn 1</h4><ol><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>End turn</li><li>Play Bash -&gt; enemy 0</li><li>Play Bash -&gt; enemy 0</li><li>End turn</li><li>Play Bash -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li></ol></section></div>
+              <div class="trace">
+                <h3>Enemy Trace</h3>
+                <ul><li><b>Turn 1</b>: enemy intent DebuffStrong; player 65 HP / 0 block -> 65 HP / 0 block, 0 damage</li><li><b>Turn 2</b>: enemy intent Attack 7; player 65 HP / 0 block -> 58 HP / 0 block, 7 damage</li></ul>
+              </div>
+            </article>
+            
+            <article class="detail " data-detail="2">
+              <div class="detail-head">
+                <p class="eyebrow">Rank #3</p>
+                <h2>Delay Bash until turn 3</h2>
+                <div class="metrics">
+                  <span><b>7</b> actual damage</span>
+                  <span><b>64</b> ending HP</span>
+                  <span><b>3</b> turns</span>
+                  <span><b>9</b> actions</span>
+                </div>
+              </div>
+              <div class="timeline"><section class="turn"><h4>Turn 1</h4><ol><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>End turn</li><li>Play Defend -&gt; self</li><li>Play Bash -&gt; enemy 0</li><li>End turn</li><li>Play Bash -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li></ol></section></div>
+              <div class="trace">
+                <h3>Enemy Trace</h3>
+                <ul><li><b>Turn 1</b>: enemy intent DebuffStrong; player 65 HP / 0 block -> 65 HP / 0 block, 0 damage</li><li><b>Turn 2</b>: enemy intent Attack 7; player 65 HP / 0 block -> 58 HP / 0 block, 7 damage</li></ul>
+              </div>
+            </article>
+            
+            <article class="detail " data-detail="3">
+              <div class="detail-head">
+                <p class="eyebrow">Rank #4</p>
+                <h2>Turn 1 defend once, then attack</h2>
+                <div class="metrics">
+                  <span><b>2</b> actual damage</span>
+                  <span><b>63</b> ending HP</span>
+                  <span><b>3</b> turns</span>
+                  <span><b>10</b> actions</span>
+                </div>
+              </div>
+              <div class="timeline"><section class="turn"><h4>Turn 1</h4><ol><li>Play Defend -&gt; self</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>End turn</li><li>Play Bash -&gt; enemy 0</li><li>Play Defend -&gt; self</li><li>End turn</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li></ol></section></div>
+              <div class="trace">
+                <h3>Enemy Trace</h3>
+                <ul><li><b>Turn 1</b>: enemy intent DebuffStrong; player 65 HP / 10 block -> 65 HP / 0 block, 0 damage</li><li><b>Turn 2</b>: enemy intent Attack 7; player 65 HP / 5 block -> 63 HP / 0 block, 2 damage</li></ul>
+              </div>
+            </article>
+            
+            <article class="detail " data-detail="4">
+              <div class="detail-head">
+                <p class="eyebrow">Rank #5</p>
+                <h2>Block-heavy opener, slower finish</h2>
+                <div class="metrics">
+                  <span><b>15</b> actual damage</span>
+                  <span><b>50</b> ending HP</span>
+                  <span><b>4</b> turns</span>
+                  <span><b>12</b> actions</span>
+                </div>
+              </div>
+              <div class="timeline"><section class="turn"><h4>Turn 1</h4><ol><li>Play Defend -&gt; self</li><li>Play Defend -&gt; self</li><li>Play Strike -&gt; enemy 0</li><li>End turn</li><li>Play Bash -&gt; enemy 0</li><li>Play Defend -&gt; self</li><li>End turn</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>Play Strike -&gt; enemy 0</li><li>End turn</li><li>Play Bash -&gt; enemy 0</li></ol></section></div>
+              <div class="trace">
+                <h3>Enemy Trace</h3>
+                <ul><li><b>Turn 1</b>: enemy intent DebuffStrong; player 65 HP / 10 block -> 65 HP / 0 block, 0 damage</li><li><b>Turn 2</b>: enemy intent Attack 7; player 65 HP / 5 block -> 63 HP / 0 block, 2 damage</li><li><b>Turn 3</b>: enemy intent Attack 13; player 63 HP / 0 block -> 50 HP / 0 block, 13 damage</li></ul>
+              </div>
+            </article>
+            
+    </section>
+  </section>
+</main>
+<script type="application/json" id="combat-data">[{&quot;label&quot;: &quot;Optimal: Strike setup, Bash + Defend, finish with Strikes&quot;, &quot;scenario&quot;: &quot;ironclad_beetle_basic&quot;, &quot;status&quot;: &quot;replayed&quot;, &quot;score&quot;: 999996900, &quot;actions&quot;: [{&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 2, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 3, &quot;card&quot;: &quot;Defend&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 2, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}], &quot;enemy_trace&quot;: [{&quot;turn&quot;: 1, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;DebuffStrong&quot;}], &quot;intends_attack&quot;: false}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;player_after&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 0, &quot;player_powers_changed&quot;: {&quot;before&quot;: [], &quot;after&quot;: [{&quot;name&quot;: &quot;Shrink&quot;, &quot;description&quot;: &quot;This creature&#x27;s Attacks deal 30% less damage for the next 3 turns.&quot;, &quot;amount&quot;: -1}]}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 22, &quot;block&quot;: 0, &quot;powers&quot;: []}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 22, &quot;block&quot;: 0, &quot;powers&quot;: []}]}, {&quot;turn&quot;: 2, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;Attack&quot;, &quot;damage&quot;: 7}], &quot;intends_attack&quot;: true}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 5}, &quot;player_after&quot;: {&quot;hp&quot;: 63, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 2, &quot;player_powers_changed&quot;: {}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 17, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 2}]}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 17, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 1}]}]}], &quot;victory&quot;: true, &quot;death&quot;: false, &quot;starting_hp&quot;: 65, &quot;ending_hp&quot;: 69, &quot;damage_taken&quot;: 2, &quot;turns&quot;: 3, &quot;final_decision&quot;: &quot;card_reward&quot;}, {&quot;label&quot;: &quot;All attack: no block on turn 2&quot;, &quot;scenario&quot;: &quot;ironclad_beetle_basic&quot;, &quot;status&quot;: &quot;replayed&quot;, &quot;score&quot;: 999896910, &quot;actions&quot;: [{&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 2, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 3, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}], &quot;enemy_trace&quot;: [{&quot;turn&quot;: 1, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;DebuffStrong&quot;}], &quot;intends_attack&quot;: false}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;player_after&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 0, &quot;player_powers_changed&quot;: {&quot;before&quot;: [], &quot;after&quot;: [{&quot;name&quot;: &quot;Shrink&quot;, &quot;description&quot;: &quot;This creature&#x27;s Attacks deal 30% less damage for the next 3 turns.&quot;, &quot;amount&quot;: -1}]}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 22, &quot;block&quot;: 0, &quot;powers&quot;: []}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 22, &quot;block&quot;: 0, &quot;powers&quot;: []}]}, {&quot;turn&quot;: 2, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;Attack&quot;, &quot;damage&quot;: 7}], &quot;intends_attack&quot;: true}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;player_after&quot;: {&quot;hp&quot;: 58, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 7, &quot;player_powers_changed&quot;: {}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 11, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 2}]}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 11, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 1}]}]}], &quot;victory&quot;: true, &quot;death&quot;: false, &quot;starting_hp&quot;: 65, &quot;ending_hp&quot;: 64, &quot;damage_taken&quot;: 7, &quot;turns&quot;: 3, &quot;final_decision&quot;: &quot;card_reward&quot;}, {&quot;label&quot;: &quot;Delay Bash until turn 3&quot;, &quot;scenario&quot;: &quot;ironclad_beetle_basic&quot;, &quot;status&quot;: &quot;replayed&quot;, &quot;score&quot;: 999896910, &quot;actions&quot;: [{&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 2, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 3, &quot;card&quot;: &quot;Defend&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 3, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}], &quot;enemy_trace&quot;: [{&quot;turn&quot;: 1, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;DebuffStrong&quot;}], &quot;intends_attack&quot;: false}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;player_after&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 0, &quot;player_powers_changed&quot;: {&quot;before&quot;: [], &quot;after&quot;: [{&quot;name&quot;: &quot;Shrink&quot;, &quot;description&quot;: &quot;This creature&#x27;s Attacks deal 30% less damage for the next 3 turns.&quot;, &quot;amount&quot;: -1}]}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 22, &quot;block&quot;: 0, &quot;powers&quot;: []}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 22, &quot;block&quot;: 0, &quot;powers&quot;: []}]}, {&quot;turn&quot;: 2, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;Attack&quot;, &quot;damage&quot;: 7}], &quot;intends_attack&quot;: true}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;player_after&quot;: {&quot;hp&quot;: 58, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 7, &quot;player_powers_changed&quot;: {}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 13, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 2}]}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 13, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 1}]}]}], &quot;victory&quot;: true, &quot;death&quot;: false, &quot;starting_hp&quot;: 65, &quot;ending_hp&quot;: 64, &quot;damage_taken&quot;: 7, &quot;turns&quot;: 3, &quot;final_decision&quot;: &quot;card_reward&quot;}, {&quot;label&quot;: &quot;Turn 1 defend once, then attack&quot;, &quot;scenario&quot;: &quot;ironclad_beetle_basic&quot;, &quot;status&quot;: &quot;replayed&quot;, &quot;score&quot;: -214100, &quot;actions&quot;: [{&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;card&quot;: &quot;Defend&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 3, &quot;card&quot;: &quot;Defend&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 2, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}], &quot;enemy_trace&quot;: [{&quot;turn&quot;: 1, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;DebuffStrong&quot;}], &quot;intends_attack&quot;: false}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 10}, &quot;player_after&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 0, &quot;player_powers_changed&quot;: {&quot;before&quot;: [], &quot;after&quot;: [{&quot;name&quot;: &quot;Shrink&quot;, &quot;description&quot;: &quot;This creature&#x27;s Attacks deal 30% less damage for the next 3 turns.&quot;, &quot;amount&quot;: -1}]}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 34, &quot;block&quot;: 0, &quot;powers&quot;: []}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 34, &quot;block&quot;: 0, &quot;powers&quot;: []}]}, {&quot;turn&quot;: 2, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;Attack&quot;, &quot;damage&quot;: 7}], &quot;intends_attack&quot;: true}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 5}, &quot;player_after&quot;: {&quot;hp&quot;: 63, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 2, &quot;player_powers_changed&quot;: {}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 29, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 2}]}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 29, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 1}]}]}], &quot;victory&quot;: false, &quot;death&quot;: false, &quot;starting_hp&quot;: 65, &quot;ending_hp&quot;: 63, &quot;damage_taken&quot;: 2, &quot;turns&quot;: 3, &quot;final_decision&quot;: &quot;combat_play&quot;}, {&quot;label&quot;: &quot;Block-heavy opener, slower finish&quot;, &quot;scenario&quot;: &quot;ironclad_beetle_basic&quot;, &quot;status&quot;: &quot;replayed&quot;, &quot;score&quot;: -1515113, &quot;actions&quot;: [{&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;card&quot;: &quot;Defend&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 2, &quot;card&quot;: &quot;Defend&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 3, &quot;card&quot;: &quot;Defend&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 1, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 2, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Strike&quot;}, {&quot;action&quot;: &quot;end_turn&quot;}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;target_index&quot;: 0, &quot;card&quot;: &quot;Bash&quot;}], &quot;enemy_trace&quot;: [{&quot;turn&quot;: 1, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;DebuffStrong&quot;}], &quot;intends_attack&quot;: false}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 10}, &quot;player_after&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 0, &quot;player_powers_changed&quot;: {&quot;before&quot;: [], &quot;after&quot;: [{&quot;name&quot;: &quot;Shrink&quot;, &quot;description&quot;: &quot;This creature&#x27;s Attacks deal 30% less damage for the next 3 turns.&quot;, &quot;amount&quot;: -1}]}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 34, &quot;block&quot;: 0, &quot;powers&quot;: []}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 34, &quot;block&quot;: 0, &quot;powers&quot;: []}]}, {&quot;turn&quot;: 2, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;Attack&quot;, &quot;damage&quot;: 7}], &quot;intends_attack&quot;: true}], &quot;player_before&quot;: {&quot;hp&quot;: 65, &quot;block&quot;: 5}, &quot;player_after&quot;: {&quot;hp&quot;: 63, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 2, &quot;player_powers_changed&quot;: {}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 29, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 2}]}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 29, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 1}]}]}, {&quot;turn&quot;: 3, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;Attack&quot;, &quot;damage&quot;: 13}], &quot;intends_attack&quot;: true}], &quot;player_before&quot;: {&quot;hp&quot;: 63, &quot;block&quot;: 0}, &quot;player_after&quot;: {&quot;hp&quot;: 50, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 13, &quot;player_powers_changed&quot;: {}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 11, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 1}]}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Shrinker Beetle&quot;, &quot;hp&quot;: 11, &quot;block&quot;: 0, &quot;powers&quot;: []}]}], &quot;victory&quot;: false, &quot;death&quot;: false, &quot;starting_hp&quot;: 65, &quot;ending_hp&quot;: 50, &quot;damage_taken&quot;: 15, &quot;turns&quot;: 4, &quot;final_decision&quot;: &quot;combat_play&quot;}]</script>
+<script>
+  const rows = Array.from(document.querySelectorAll('.rank-row'));
+  const details = Array.from(document.querySelectorAll('.detail'));
+  function show(index) {
+    rows.forEach((row, i) => row.classList.toggle('active', i === index));
+    details.forEach((detail, i) => detail.classList.toggle('active', i === index));
+  }
+  rows.forEach((row, i) => row.addEventListener('click', () => show(i)));
+  show(0);
+</script>
+</body>
+</html>

@@ -1,225 +1,127 @@
-# Goal: deterministic combat scenario solver
+# Goal: exact solver for meaningful Byrdonis combat
 
-Build a first usable interface for defining a Slay the Spire 2 combat scenario, running many deterministic candidate play lines against the real headless game engine, and reporting the best line found.
+Make the deterministic exact combat solver prove an optimal Ironclad line for a meaningful `BYRDONIS_ELITE` scenario without timing out.
 
-This is not expected to solve the full game. The first target is a narrow, testable combat solver for deterministic situations: known character/deck/relics/potions, known encounter, fixed seed, fixed draw order when requested, and card/potion actions whose outcomes are deterministic enough to replay.
+This follows the harder-combat scenario work summarized in:
 
-## Existing Context
-
-The repo already exposes a JSON protocol through `src/Sts2Headless/Program.cs` and `src/Sts2Headless/RunSimulator.cs`.
-
-Useful existing commands:
-
-- `start_run`: starts a seeded run for a character and ascension.
-- `set_player`: can set hp, max hp, gold, relics, deck, and potions.
-- `enter_room`: can directly enter a combat encounter by id.
-- `set_draw_order`: can reorder the current combat draw pile.
-- `action`: supports `play_card`, `end_turn`, `use_potion`, and other game decisions.
-- `write_continue_save` / `load_save`: can serialize and reload native game saves.
-
-The process currently appears to hold one active run at a time. Treat multi-game solving as process-level parallelism first: spawn one headless process per worker or branch, load/create the same scenario in each worker, and compare outcomes outside the engine process. Do not try to run multiple active games inside one `RunSimulator` until a safer engine-level snapshot design exists.
-
-## Desired User Workflow
-
-A user should be able to write a scenario file such as:
-
-```json
-{
-  "name": "ironclad_beetle_basic",
-  "character": "Ironclad",
-  "ascension": 0,
-  "seed": "scenario_ironclad_beetle_basic",
-  "player": {
-    "hp": 65,
-    "max_hp": 80,
-    "gold": 99,
-    "deck": ["STRIKE_R", "STRIKE_R", "STRIKE_R", "DEFEND_R", "DEFEND_R", "BASH"],
-    "relics": ["BURNING_BLOOD"],
-    "potions": []
-  },
-  "combat": {
-    "encounter": "SHRINKER_BEETLE_WEAK",
-    "draw_order": ["BASH", "STRIKE_R", "DEFEND_R"]
-  },
-  "solver": {
-    "max_depth": 40,
-    "max_branches": 2000,
-    "workers": 4,
-    "objective": "minimize_hp_loss_then_win_fast"
-  }
-}
+```text
+artifacts/goal_2026-05-22_harder_ironclad_exact_scenarios.md
 ```
 
-Then run:
+## Problem
 
-```bash
-python3 python/solve_combat.py scenarios/ironclad_beetle_basic.json
-```
+The current exact solver can solve small Byrdonis setups, but harder Byrdonis probes can still time out or require tuning the enemy so low that the result is not useful. A zero-damage Byrdonis proof is especially suspicious unless Byrdonis genuinely never gets a meaningful attack through.
 
-And receive machine-readable JSON plus a compact human summary:
+We need a Byrdonis scenario that is hard enough to exercise the enemy's real later-combat behavior and still finishes with a sound exact optimality claim.
 
-```json
-{
-  "scenario": "ironclad_beetle_basic",
-  "status": "solved",
-  "victory": true,
-  "starting_hp": 65,
-  "ending_hp": 62,
-  "damage_taken": 3,
-  "turns": 2,
-  "score": 999697,
-  "actions": [
-    {"turn": 1, "action": "play_card", "card": "Bash", "card_index": 0, "target_index": 0},
-    {"turn": 1, "action": "play_card", "card": "Strike", "card_index": 0, "target_index": 0},
-    {"turn": 1, "action": "end_turn"},
-    {"turn": 2, "action": "play_card", "card": "Strike", "card_index": 0, "target_index": 0}
-  ],
-  "final_decision": "card_reward",
-  "states_evaluated": 128,
-  "limits_hit": []
-}
-```
+## Target Scenario
 
-## Scope For The First Implementation
+Create or update one checked-in Ironclad scenario under `scenarios/` focused on `BYRDONIS_ELITE`.
 
-Implement a minimal but real solver loop that uses the existing headless engine as the source of truth.
+Required properties:
 
-Required:
+- Uses the real headless game engine for all state transitions.
+- Uses `BYRDONIS_ELITE` with real enemy intents, powers, and turn progression.
+- Is not a trivial turn-1 kill.
+- Byrdonis must get at least one meaningful attack opportunity.
+- The result should take nonzero actual combat damage unless exhaustive proof shows a realistic zero-damage line.
+- The scenario should include enough duplicate or near-duplicate card choices to exercise exact solver state merging or deterministic tie-breaking.
+- Enemy HP overrides are allowed only as deterministic scenario setup, and must be justified in the artifact. Do not tune HP so low that the scenario stops testing Byrdonis.
 
-- Add a scenario schema and loader.
-- Add example scenario files under `scenarios/`.
-- Add a Python CLI, probably `python/solve_combat.py`.
-- Create scenario setup by calling `start_run`, skipping Neow/map flow as needed or using the existing test/debug commands, then `set_player`, `enter_room`, and optional `set_draw_order`.
-- Enumerate legal deterministic combat actions from each `combat_play` state:
-  - playable cards in hand;
-  - target choices for cards with `target_type == "AnyEnemy"`;
-  - `end_turn`;
-  - optionally deterministic potion use only when target and effect are not random.
-- Search candidate lines with a bounded algorithm:
-  - start with BFS, DFS with pruning, beam search, or another simple deterministic search;
-  - make the algorithm pluggable enough that MCTS can be added later;
-  - enforce `max_depth`, `max_branches`, timeout, and worker limits.
-- Score outcomes in a deterministic, explainable way:
-  - winning is always better than dying;
-  - among wins, prefer less HP lost;
-  - then fewer turns/actions;
-  - then more remaining block/energy only as tie breakers if useful.
-- Emit structured result JSON containing actions, final state summary, metrics, limits hit, and errors.
-- Support multiple concurrent branches by spawning independent headless processes. Keep worker count configurable and default conservative.
+## Required Outcome
 
-Explicitly out of scope for the first pass:
+`python3 python/solve_combat.py scenarios/<byrdonis-scenario>.json --exact` must return one of:
 
-- Full-run pathing, rewards, shops, events, and long-term deck-building decisions.
-- Random card generation, random potion outcomes, random target effects, or anything that cannot be replayed deterministically from the scenario.
-- Perfect optimality claims when branch limits or timeouts are hit.
-- In-process engine cloning unless the save/load approach proves inadequate and the codebase clearly supports a safer snapshot API.
+- `optimal`: full deterministic action space exhausted and the chosen line is proven best.
+- `optimal_no_damage`: same as `optimal`, and the proven line takes zero actual combat damage.
+- `infeasible_no_damage`: exhaustive evidence proves no zero-actual-damage win exists, and the report gives the true optimal nonzero-damage line.
 
-## Important Design Constraints
+Do not claim optimality if any branch, depth, beam, timeout, worker, unsupported-action, or safety limit is hit.
 
-- Use the real game engine for state transitions. Do not reimplement card effects in Python.
-- Treat the JSON decision state as the public solver interface.
-- Preserve deterministic replay: every action in the reported solution must be runnable again from the same scenario and reach the same combat result.
-- Keep scenario files stable and readable. Prefer model ids for setup fields (`STRIKE_R`, `BURNING_BLOOD`, `SHRINKER_BEETLE_WEAK`) and localized display names only in output.
-- Avoid relying on hand card indices across states except for the immediate next action. Store both the action index used and the card identity/name for reporting.
-- Handle errors from invalid cards, unknown encounters, and unsupported random effects with clear messages.
+Required output fields:
 
-## Suggested Architecture
+- scenario name;
+- status;
+- victory;
+- starting HP;
+- ending HP;
+- actual combat damage taken, separate from Burning Blood or other end-of-combat healing;
+- turns;
+- score;
+- chosen replayable action list;
+- enemy trace;
+- unique states expanded;
+- branch evaluations;
+- worker count;
+- proof summary;
+- `limits_hit: []`;
+- unsupported features list, empty for optimality claims.
 
-Add a small Python package/module structure:
+## Solver Work
 
-- `python/scenario.py`
-  - validates and normalizes scenario JSON;
-  - exposes a typed-ish dict/dataclass representation;
-  - reports missing/unknown required fields clearly.
-- `python/headless_client.py`
-  - wraps stdin/stdout JSON communication with `Sts2Headless`;
-  - supports start, send action, close, and maybe load/save helpers;
-  - can be reused by tests and future tools.
-- `python/combat_solver.py`
-  - owns action enumeration, branch expansion, scoring, and result selection;
-  - keeps algorithm choices isolated behind a simple interface.
-- `python/solve_combat.py`
-  - CLI entrypoint;
-  - loads scenario;
-  - runs the solver;
-  - prints result JSON and optional human summary.
+Improve exact mode enough that the Byrdonis scenario completes without hiding behind a scenario-specific proof path.
 
-If process startup is too slow for branch expansion, first make correctness work with re-creating the scenario per branch. Then consider checkpoints:
+Investigate and implement safe speedups as needed:
 
-1. Create the scenario once.
-2. Save a checkpoint before combat or at deterministic branch points if supported.
-3. For each branch worker, load the checkpoint and replay the branch action prefix.
+1. Better canonical state merging for equivalent cards and piles.
+2. Sound branch-and-bound by the exact objective: actual damage, then turns, then action count, then deterministic action signature.
+3. Worker-level improvements so child actions can be evaluated in parallel without ordered-result head-of-line blocking.
+4. Reliable timeout handling that returns `limit_hit` instead of hanging.
+5. Checkpoint/load or parent-state worker protocols only if they preserve exact proof validity.
 
-Do not assume `write_continue_save` can save mid-combat until verified. Current implementation rolls non-map rooms back to a pre-room checkpoint, which may still be useful for scenario setup but not for arbitrary mid-combat branch cloning.
+Every pruning rule used for an optimality claim must be documented and defensible.
 
-## Solver Strategy For Milestone 1
+## Parallelism
 
-Use an explicit search tree over legal actions.
+Support both:
 
-State identity can initially be action-prefix based. More advanced transposition detection can come later after there is a reliable canonical state key.
+- branch-level parallelism inside one exact solve; and
+- scenario-level parallelism for running multiple scenario files at once.
 
-Recommended first algorithm:
+The scenario-level CLI should keep single-scenario output backward-compatible, while multi-scenario invocations may return a list.
 
-1. Maintain a priority queue or beam of partial action lines.
-2. For each line, create/load the scenario, replay the line, and inspect the resulting decision.
-3. If combat ended, score the terminal outcome.
-4. If still in `combat_play`, enumerate next legal actions.
-5. Prune obviously useless actions:
-   - unplayable cards;
-   - status/curse cards unless marked playable and useful by the engine;
-   - duplicate actions that play equivalent same-name cards against the same target when the immediate state appears identical;
-   - continuing past max depth/branch limits.
-6. Return the best terminal line, or the best partial line with `status: "limit_hit"` if no terminal line was found.
+## Artifact
 
-This is intentionally simple. Once scenario setup and replay are reliable, add MCTS/rollouts or policy-guided beam ordering.
+Write a Markdown artifact under `artifacts/` summarizing the Byrdonis solve:
+
+- scenario file added or updated;
+- why the scenario is meaningful and not trivial;
+- final optimal line;
+- whether zero actual damage is possible;
+- enemy trace summary;
+- state and branch counts;
+- parallelism used;
+- pruning rules used;
+- solver limitations discovered;
+- verification commands and results.
 
 ## Acceptance Criteria
 
-- `python3 python/solve_combat.py <scenario.json>` runs a deterministic combat scenario end to end.
-- The solver can evaluate at least two different candidate play lines for a simple combat.
-- The result includes:
-  - victory/death/limit status;
-  - starting and ending HP;
-  - damage taken;
-  - turns/actions;
-  - chosen action list;
-  - states evaluated;
-  - any limits hit or unsupported features.
-- Running the same scenario twice with the same seed and draw order produces the same chosen action list and outcome.
-- At least one test scenario demonstrates that the solver chooses a better line than the naive first-playable-card policy.
-- Existing combat tests still pass.
-
-## Tests To Add
-
-Add focused tests rather than a huge regression suite for the first pass:
-
-- Scenario loader rejects missing `character`, missing `combat.encounter`, and malformed deck/relic/potion arrays.
-- Scenario setup reaches `combat_play` for a known encounter.
-- Legal action enumeration includes playable targeted attacks, playable self cards, and `end_turn`.
-- Solver output is deterministic for a fixture scenario.
-- Solver reports `limit_hit` instead of crashing when `max_depth` or `max_branches` is too small.
-
-Run at least:
+- A meaningful Byrdonis scenario is checked in under `scenarios/`.
+- `python3 python/solve_combat.py <scenario> --exact` completes with `limits_hit: []`.
+- The solve is deterministic across two runs, or the artifact explains deterministic tie-breaking among equivalent optimal lines.
+- The final action list replays to the reported final decision, HP, victory state, actual combat damage, and enemy trace.
+- Existing exact scenarios still work, including:
+  - `scenarios/ironclad_beetle_basic.json`
+  - `scenarios/ironclad_louse_defend_over_damage.json`
+  - `scenarios/ironclad_louse_turn4_duplicates.json`
+- Existing tests still pass.
+- Because this changes solver behavior, run:
 
 ```bash
-~/.dotnet-arm64/dotnet build src/Sts2Headless/Sts2Headless.csproj
-pytest tests/test_combat.py
-pytest tests/test_save_load.py
+dotnet build src/Sts2Headless/Sts2Headless.csproj
+python3 -m pytest -q
+for char in Ironclad Silent Defect Regent Necrobinder; do
+    STS2_GAME_DIR="$HOME/Library/Application Support/Steam/steamapps/common/Slay the Spire 2/SlayTheSpire2.app/Contents/Resources/data_sts2_macos_arm64" python3 python/play_full_run.py 5 "$char" 2>&1 | grep -E "Wins|Completed"
+done
 ```
 
-If broader behavior is touched, run the full existing pytest suite and the regression command documented in `CLAUDE.md`.
-
-## Open Questions To Resolve While Implementing
-
-- Which card/relic/potion ids are the most stable public identifiers for scenario authors?
-- Can the engine serialize an exact mid-combat state, or only a pre-room/native run checkpoint?
-- Should scenario setup skip Neow through normal actions or add a cleaner debug command for direct combat setup?
-- What random effects are detectable from JSON state alone, and how should unsupported actions be marked?
-- What output format is best for downstream agents: one JSON object only, JSONL trace, or both?
+Use `~/.dotnet-arm64/dotnet build` if that binary is available; otherwise use `dotnet build` and record the substitution.
 
 ## Non-Goals
 
-- Do not claim global optimality unless the full deterministic search space was actually exhausted.
-- Do not build a custom combat simulator.
-- Do not add UI before the CLI and JSON output are reliable.
-- Do not make solver policy depend on localized card text.
+- Do not build a full-run planner.
+- Do not replace the engine with a Python combat simulator for proof.
+- Do not claim optimality for random or unsupported effects.
+- Do not accept a trivial zero-damage Byrdonis setup as the final target.
+- Do not optimize localized text or descriptions; use model IDs and JSON state.

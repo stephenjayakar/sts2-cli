@@ -223,6 +223,9 @@ public class RunSimulator
     private bool _rewardsProcessed;
     private int _goldBeforeCombat;
     private int _lastKnownHp;
+    private bool _combatDamageTracking;
+    private int _lastCombatHp;
+    private int _combatDamageTaken;
     private readonly HeadlessCardSelector _cardSelector = new();
     private IDisposable? _cardSelectorScope;
     // Pending bundle selection (Scroll Boxes: pick 1 of N packs)
@@ -446,6 +449,9 @@ public class RunSimulator
                 case "monster":
                 case "elite":
                 {
+                    _combatDamageTracking = false;
+                    _lastCombatHp = 0;
+                    _combatDamageTaken = 0;
                     if (string.IsNullOrEmpty(encounter))
                         encounter = "SHRINKER_BEETLE_WEAK"; // default encounter
                     var encModel = ModelDb.GetById<EncounterModel>(new ModelId("ENCOUNTER", encounter));
@@ -522,6 +528,33 @@ public class RunSimulator
             };
         }
         catch (Exception ex) { return ErrorWithTrace("SetDrawOrder failed", ex); }
+    }
+
+    public Dictionary<string, object?> SetEnemyHp(List<int> hpValues)
+    {
+        try
+        {
+            if (_runState == null) return Error("No run in progress");
+            var combatState = CombatManager.Instance.DebugOnlyGetState();
+            if (combatState?.Enemies == null) return Error("Not in combat");
+
+            var enemies = combatState.Enemies.Where(e => e != null && e.IsAlive).ToList();
+            if (hpValues.Count > enemies.Count)
+                return Error($"Too many enemy HP values: got {hpValues.Count}, combat has {enemies.Count} enemies");
+
+            for (int i = 0; i < hpValues.Count; i++)
+            {
+                if (hpValues[i] <= 0)
+                    return Error($"Enemy HP must be positive, got {hpValues[i]} at index {i}");
+                SetField(enemies[i], "_currentHp", hpValues[i]);
+                if (enemies[i].CurrentHp > enemies[i].MaxHp)
+                    SetField(enemies[i], "_maxHp", hpValues[i]);
+            }
+
+            Log($"SetEnemyHp: {string.Join(",", hpValues)}");
+            return DetectDecisionPoint();
+        }
+        catch (Exception ex) { return ErrorWithTrace("SetEnemyHp failed", ex); }
     }
 
     // ─── Game actions ───
@@ -893,6 +926,7 @@ public class RunSimulator
             return ErrorWithTrace("SaveCheckpoint failed", ex);
         }
     }
+
     public Dictionary<string, object?> ExecuteAction(string action, Dictionary<string, object?>? args)
     {
         try
@@ -2055,6 +2089,7 @@ public class RunSimulator
     {
         var pcs = player.PlayerCombatState;
         var combatState = CombatManager.Instance.DebugOnlyGetState();
+        UpdateCombatDamage(player);
 
         // Track last known HP for accurate game_over reporting (BUG-005)
         if (player.Creature != null && player.Creature.CurrentHp > 0)
@@ -2187,6 +2222,9 @@ public class RunSimulator
             ["player_powers"] = playerPowers?.Count > 0 ? playerPowers : null,
             ["draw_pile_count"] = pcs?.DrawPile?.Cards?.Count ?? 0,
             ["discard_pile_count"] = pcs?.DiscardPile?.Cards?.Count ?? 0,
+            ["draw_pile"] = CombatPileIds(pcs?.DrawPile?.Cards),
+            ["discard_pile"] = CombatPileIds(pcs?.DiscardPile?.Cards),
+            ["combat_damage_taken"] = _combatDamageTaken,
         };
 
         // Character-specific mechanics
@@ -2241,6 +2279,7 @@ public class RunSimulator
 
     private Dictionary<string, object?> DetectPostCombatState(Player player, CombatRoom combatRoom)
     {
+        UpdateCombatDamage(player);
         Log($"Post-combat: RoomType={combatRoom.RoomType}, IsPreFinished={combatRoom.IsPreFinished}");
         _syncCtx.Pump();
 
@@ -2337,6 +2376,7 @@ public class RunSimulator
 
     private Dictionary<string, object?> CardRewardState(Player player, CombatRoom? combatRoom)
     {
+        UpdateCombatDamage(player);
         if (_pendingCardReward == null)
             return DetectPostCombatState(player, combatRoom ?? (_runState?.CurrentRoom as CombatRoom)!);
 
@@ -2369,6 +2409,7 @@ public class RunSimulator
             ["can_skip"] = _pendingCardReward.CanSkip,
             ["gold_earned"] = _runState!.Players[0].Gold - _goldBeforeCombat,
             ["player"] = PlayerSummary(_runState!.Players[0]),
+            ["combat_damage_taken"] = _combatDamageTaken,
         };
     }
 
@@ -2704,6 +2745,7 @@ public class RunSimulator
     private Dictionary<string, object?> GameOverState(bool isVictory)
     {
         var player = _runState!.Players[0];
+        UpdateCombatDamage(player);
         var summary = PlayerSummary(player);
         // BUG-005: When player died, the engine resets HP to max. Use last known HP instead.
         if (!isVictory)
@@ -2715,6 +2757,7 @@ public class RunSimulator
             ["context"] = RunContext(),
             ["victory"] = isVictory,
             ["player"] = summary,
+            ["combat_damage_taken"] = _combatDamageTaken,
             ["act"] = _runState.CurrentActIndex + 1,
             ["floor"] = _runState.ActFloor,
         };
@@ -2823,6 +2866,29 @@ public class RunSimulator
             };
         }
         catch { return null; }
+    }
+
+    private List<string> CombatPileIds(IEnumerable<CardModel>? cards)
+    {
+        return cards?.Where(c => c != null).Select(c => c.Id.ToString()).ToList() ?? new List<string>();
+    }
+
+    private void UpdateCombatDamage(Player player)
+    {
+        if (player.Creature == null || !CombatManager.Instance.IsInProgress)
+            return;
+
+        var hp = player.Creature.CurrentHp;
+        if (!_combatDamageTracking)
+        {
+            _combatDamageTracking = true;
+            _lastCombatHp = hp;
+            return;
+        }
+
+        if (hp < _lastCombatHp)
+            _combatDamageTaken += _lastCombatHp - hp;
+        _lastCombatHp = hp;
     }
 
     private Dictionary<string, object?> PlayerSummary(Player player)

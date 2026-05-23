@@ -117,6 +117,9 @@ class HeadlessClient:
     def set_draw_order(self, cards: list[str]) -> Dict[str, Any]:
         return self.send({"cmd": "set_draw_order", "cards": cards})
 
+    def set_enemy_hp(self, hp: list[int]) -> Dict[str, Any]:
+        return self.send({"cmd": "set_enemy_hp", "hp": hp})
+
     def reset(self) -> Dict[str, Any]:
         return self.send({"cmd": "reset"})
 
@@ -188,6 +191,8 @@ def setup_scenario(
         state = c.enter_combat(scenario.combat.encounter)
         if state.get("decision") != "combat_play":
             raise HeadlessError(f"scenario did not enter combat_play: {state}")
+        if scenario.combat.enemy_hp:
+            state = c.set_enemy_hp(scenario.combat.enemy_hp)
         if scenario.combat.draw_order:
             c.set_draw_order(scenario.combat.draw_order)
         return state

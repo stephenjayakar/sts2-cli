@@ -21,6 +21,18 @@
     "workers": 4,
     "beam_width": 8,
     "timeout_seconds": 20,
-    "objective": "minimize_hp_loss_then_win_fast"
+    "objective": "minimize_hp_loss_then_win_fast",
+    "incumbent_actions": [
+      {"action": "play_card", "card_index": 1, "target_index": 0},
+      {"action": "play_card", "card_index": 1, "target_index": 0},
+      {"action": "play_card", "card_index": 2, "target_index": 0},
+      {"action": "end_turn"},
+      {"action": "play_card", "card_index": 0, "target_index": 0},
+      {"action": "play_card", "card_index": 3},
+      {"action": "end_turn"},
+      {"action": "play_card", "card_index": 1, "target_index": 0},
+      {"action": "play_card", "card_index": 1, "target_index": 0},
+      {"action": "play_card", "card_index": 2, "target_index": 0}
+    ]
   }
 }

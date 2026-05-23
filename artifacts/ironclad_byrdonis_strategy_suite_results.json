@@ -1,0 +1,835 @@
+[
+  {
+    "scenario": "ironclad_byrdonis_baseline",
+    "status": "infeasible_no_damage",
+    "victory": true,
+    "death": false,
+    "starting_hp": 30,
+    "ending_hp": 7,
+    "damage_taken": 29,
+    "turns": 3,
+    "final_decision": "card_reward",
+    "score": 997696950,
+    "actions": [
+      {
+        "action": "play_card",
+        "card_index": 2,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 1
+      },
+      {
+        "action": "end_turn",
+        "turn": 1
+      },
+      {
+        "action": "play_card",
+        "card_index": 0,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 2
+      },
+      {
+        "action": "end_turn",
+        "turn": 2
+      },
+      {
+        "action": "play_card",
+        "card_index": 2,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 3
+      }
+    ],
+    "enemy_trace": [
+      {
+        "turn": 1,
+        "enemy_intents_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "intents": [
+              {
+                "type": "Attack",
+                "damage": 17
+              }
+            ],
+            "intends_attack": true
+          }
+        ],
+        "player_before": {
+          "hp": 30,
+          "block": 0
+        },
+        "player_after": {
+          "hp": 13,
+          "block": 0
+        },
+        "damage_taken": 17,
+        "player_powers_changed": {},
+        "enemies_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 50,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              }
+            ]
+          }
+        ],
+        "enemies_after": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 50,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "turn": 2,
+        "enemy_intents_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "intents": [
+              {
+                "type": "Attack",
+                "damage": 12,
+                "hits": 3
+              }
+            ],
+            "intends_attack": true
+          }
+        ],
+        "player_before": {
+          "hp": 13,
+          "block": 0
+        },
+        "player_after": {
+          "hp": 1,
+          "block": 0
+        },
+        "damage_taken": 12,
+        "player_powers_changed": {},
+        "enemies_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 18,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 1
+              }
+            ]
+          }
+        ],
+        "enemies_after": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 18,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 2
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "unique_states_expanded": 33,
+    "states_evaluated": 33,
+    "branch_evaluations": 63,
+    "branches_started": 63,
+    "worker_count": 4,
+    "duplicate_states_merged": 38,
+    "proof_summary": "Exhaustive exact search enumerated every legal deterministic card play and end_turn action reachable from combat_play states, replaying each branch through the headless engine. Equivalent states were merged by a canonical key containing player HP/block/powers, energy, hand, enemy HP/block/intents/powers, and hidden draw/discard pile IDs. Branch-and-bound pruning discarded only states that could no longer beat the best proven win by the objective: lower actual HP loss, then fewer turns, then fewer actions. Since the fully exhausted state space found no zero-damage victory, zero damage is infeasible.",
+    "limits_hit": [],
+    "unsupported_features": [],
+    "errors": [],
+    "artifact": "artifacts/ironclad_byrdonis_baseline_exact.md"
+  },
+  {
+    "scenario": "ironclad_byrdonis_bash_vulnerable_race",
+    "status": "infeasible_no_damage",
+    "victory": true,
+    "death": false,
+    "starting_hp": 38,
+    "ending_hp": 15,
+    "damage_taken": 29,
+    "turns": 3,
+    "final_decision": "card_reward",
+    "score": 997696950,
+    "actions": [
+      {
+        "action": "play_card",
+        "card_index": 2,
+        "card_id": "CARD.BASH",
+        "card": "Bash",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 1
+      },
+      {
+        "action": "end_turn",
+        "turn": 1
+      },
+      {
+        "action": "play_card",
+        "card_index": 0,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 2
+      },
+      {
+        "action": "end_turn",
+        "turn": 2
+      },
+      {
+        "action": "play_card",
+        "card_index": 1,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 3
+      }
+    ],
+    "enemy_trace": [
+      {
+        "turn": 1,
+        "enemy_intents_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "intents": [
+              {
+                "type": "Attack",
+                "damage": 17
+              }
+            ],
+            "intends_attack": true
+          }
+        ],
+        "player_before": {
+          "hp": 38,
+          "block": 0
+        },
+        "player_after": {
+          "hp": 21,
+          "block": 0
+        },
+        "damage_taken": 17,
+        "player_powers_changed": {},
+        "enemies_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 74,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 2
+              }
+            ]
+          }
+        ],
+        "enemies_after": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 74,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "turn": 2,
+        "enemy_intents_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "intents": [
+              {
+                "type": "Attack",
+                "damage": 12,
+                "hits": 3
+              }
+            ],
+            "intends_attack": true
+          }
+        ],
+        "player_before": {
+          "hp": 21,
+          "block": 0
+        },
+        "player_after": {
+          "hp": 9,
+          "block": 0
+        },
+        "damage_taken": 12,
+        "player_powers_changed": {},
+        "enemies_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 26,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 1
+              }
+            ]
+          }
+        ],
+        "enemies_after": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 26,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 2
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "unique_states_expanded": 28,
+    "states_evaluated": 28,
+    "branch_evaluations": 52,
+    "branches_started": 52,
+    "worker_count": 4,
+    "duplicate_states_merged": 13,
+    "proof_summary": "Exhaustive exact search enumerated every legal deterministic card play and end_turn action reachable from combat_play states, replaying each branch through the headless engine. Equivalent states were merged by a canonical key containing player HP/block/powers, energy, hand, enemy HP/block/intents/powers, and hidden draw/discard pile IDs. Branch-and-bound pruning discarded only states that could no longer beat the best proven win by the objective: lower actual HP loss, then fewer turns, then fewer actions. Since the fully exhausted state space found no zero-damage victory, zero damage is infeasible.",
+    "limits_hit": [],
+    "unsupported_features": [],
+    "errors": [],
+    "artifact": "artifacts/ironclad_byrdonis_bash_vulnerable_race_exact.md"
+  },
+  {
+    "scenario": "ironclad_byrdonis_bash_defend_survival",
+    "status": "infeasible_no_damage",
+    "victory": true,
+    "death": false,
+    "starting_hp": 25,
+    "ending_hp": 7,
+    "damage_taken": 24,
+    "turns": 3,
+    "final_decision": "card_reward",
+    "score": 998196940,
+    "actions": [
+      {
+        "action": "play_card",
+        "card_index": 2,
+        "card_id": "CARD.BASH",
+        "card": "Bash",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 1
+      },
+      {
+        "action": "play_card",
+        "card_index": 0,
+        "card_id": "CARD.DEFEND_IRONCLAD",
+        "card": "Defend",
+        "target_type": "Self",
+        "turn": 1
+      },
+      {
+        "action": "end_turn",
+        "turn": 1
+      },
+      {
+        "action": "play_card",
+        "card_index": 2,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 2
+      },
+      {
+        "action": "end_turn",
+        "turn": 2
+      },
+      {
+        "action": "play_card",
+        "card_index": 0,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 3
+      }
+    ],
+    "enemy_trace": [
+      {
+        "turn": 1,
+        "enemy_intents_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "intents": [
+              {
+                "type": "Attack",
+                "damage": 17
+              }
+            ],
+            "intends_attack": true
+          }
+        ],
+        "player_before": {
+          "hp": 25,
+          "block": 5
+        },
+        "player_after": {
+          "hp": 13,
+          "block": 0
+        },
+        "damage_taken": 12,
+        "player_powers_changed": {},
+        "enemies_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 74,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 2
+              }
+            ]
+          }
+        ],
+        "enemies_after": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 74,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "turn": 2,
+        "enemy_intents_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "intents": [
+              {
+                "type": "Attack",
+                "damage": 12,
+                "hits": 3
+              }
+            ],
+            "intends_attack": true
+          }
+        ],
+        "player_before": {
+          "hp": 13,
+          "block": 0
+        },
+        "player_after": {
+          "hp": 1,
+          "block": 0
+        },
+        "damage_taken": 12,
+        "player_powers_changed": {},
+        "enemies_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 26,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 1
+              }
+            ]
+          }
+        ],
+        "enemies_after": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 26,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 2
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "unique_states_expanded": 81,
+    "states_evaluated": 81,
+    "branch_evaluations": 160,
+    "branches_started": 160,
+    "worker_count": 4,
+    "duplicate_states_merged": 11,
+    "proof_summary": "Exhaustive exact search enumerated every legal deterministic card play and end_turn action reachable from combat_play states, replaying each branch through the headless engine. Equivalent states were merged by a canonical key containing player HP/block/powers, energy, hand, enemy HP/block/intents/powers, and hidden draw/discard pile IDs. Branch-and-bound pruning discarded only states that could no longer beat the best proven win by the objective: lower actual HP loss, then fewer turns, then fewer actions. Since the fully exhausted state space found no zero-damage victory, zero damage is infeasible.",
+    "limits_hit": [],
+    "unsupported_features": [],
+    "errors": [],
+    "artifact": "artifacts/ironclad_byrdonis_bash_defend_survival_exact.md"
+  },
+  {
+    "scenario": "ironclad_byrdonis_shrug_draw_survival",
+    "status": "infeasible_no_damage",
+    "victory": true,
+    "death": false,
+    "starting_hp": 24,
+    "ending_hp": 9,
+    "damage_taken": 21,
+    "turns": 3,
+    "final_decision": "card_reward",
+    "score": 998496940,
+    "actions": [
+      {
+        "action": "play_card",
+        "card_index": 2,
+        "card_id": "CARD.BASH",
+        "card": "Bash",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 1
+      },
+      {
+        "action": "play_card",
+        "card_index": 0,
+        "card_id": "CARD.SHRUG_IT_OFF",
+        "card": "Shrug It Off",
+        "target_type": "Self",
+        "turn": 1
+      },
+      {
+        "action": "end_turn",
+        "turn": 1
+      },
+      {
+        "action": "play_card",
+        "card_index": 2,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 2
+      },
+      {
+        "action": "end_turn",
+        "turn": 2
+      },
+      {
+        "action": "play_card",
+        "card_index": 2,
+        "card_id": "CARD.BLUDGEON",
+        "card": "Bludgeon",
+        "target_type": "AnyEnemy",
+        "target_index": 0,
+        "target": "Byrdonis",
+        "turn": 3
+      }
+    ],
+    "enemy_trace": [
+      {
+        "turn": 1,
+        "enemy_intents_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "intents": [
+              {
+                "type": "Attack",
+                "damage": 17
+              }
+            ],
+            "intends_attack": true
+          }
+        ],
+        "player_before": {
+          "hp": 24,
+          "block": 8
+        },
+        "player_after": {
+          "hp": 15,
+          "block": 0
+        },
+        "damage_taken": 9,
+        "player_powers_changed": {},
+        "enemies_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 74,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 2
+              }
+            ]
+          }
+        ],
+        "enemies_after": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 74,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "turn": 2,
+        "enemy_intents_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "intents": [
+              {
+                "type": "Attack",
+                "damage": 12,
+                "hits": 3
+              }
+            ],
+            "intends_attack": true
+          }
+        ],
+        "player_before": {
+          "hp": 15,
+          "block": 0
+        },
+        "player_after": {
+          "hp": 3,
+          "block": 0
+        },
+        "damage_taken": 12,
+        "player_powers_changed": {},
+        "enemies_before": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 26,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Vulnerable",
+                "description": "Vulnerable creatures take 50% more damage from Attacks.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 1
+              }
+            ]
+          }
+        ],
+        "enemies_after": [
+          {
+            "index": 0,
+            "name": "Byrdonis",
+            "hp": 26,
+            "block": 0,
+            "powers": [
+              {
+                "name": "Territorial",
+                "description": "At the end of its turn, gains 1 Strength.",
+                "amount": 1
+              },
+              {
+                "name": "Strength",
+                "description": "Strength adds additional damage to Attacks.",
+                "amount": 2
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "unique_states_expanded": 81,
+    "states_evaluated": 81,
+    "branch_evaluations": 160,
+    "branches_started": 160,
+    "worker_count": 4,
+    "duplicate_states_merged": 11,
+    "proof_summary": "Exhaustive exact search enumerated every legal deterministic card play and end_turn action reachable from combat_play states, replaying each branch through the headless engine. Equivalent states were merged by a canonical key containing player HP/block/powers, energy, hand, enemy HP/block/intents/powers, and hidden draw/discard pile IDs. Branch-and-bound pruning discarded only states that could no longer beat the best proven win by the objective: lower actual HP loss, then fewer turns, then fewer actions. Since the fully exhausted state space found no zero-damage victory, zero damage is infeasible.",
+    "limits_hit": [],
+    "unsupported_features": [],
+    "errors": [],
+    "artifact": "artifacts/ironclad_byrdonis_shrug_draw_survival_exact.md"
+  }
+]

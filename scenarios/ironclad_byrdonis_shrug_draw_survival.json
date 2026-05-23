@@ -1,0 +1,27 @@
+{
+  "name": "ironclad_byrdonis_shrug_draw_survival",
+  "character": "Ironclad",
+  "ascension": 0,
+  "seed": "scenario_ironclad_byrdonis_shrug_draw_survival",
+  "player": {
+    "hp": 24,
+    "max_hp": 80,
+    "gold": 0,
+    "deck": ["BLUDGEON", "BASH", "SHRUG_IT_OFF"],
+    "relics": ["BURNING_BLOOD"],
+    "potions": []
+  },
+  "combat": {
+    "encounter": "BYRDONIS_ELITE",
+    "enemy_hp": [82]
+  },
+  "solver": {
+    "algorithm": "exact",
+    "max_depth": 18,
+    "max_branches": 0,
+    "workers": 4,
+    "beam_width": 8,
+    "timeout_seconds": 20,
+    "objective": "minimize_hp_loss_then_win_fast"
+  }
+}
