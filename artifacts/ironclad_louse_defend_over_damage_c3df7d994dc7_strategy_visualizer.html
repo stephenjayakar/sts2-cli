@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ironclad_louse_defend_over_damage Exact Strategy</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17140f;
+      --muted: #6f675c;
+      --line: #d9d1c3;
+      --paper: #fbf7ef;
+      --panel: #fffdf8;
+      --accent: #b33b25;
+      --accent-2: #1f6b5b;
+      --wash: #ece3d2;
+      --shadow: 0 18px 50px rgba(48, 36, 20, .12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        linear-gradient(135deg, rgba(179,59,37,.10), transparent 34%),
+        linear-gradient(0deg, rgba(31,107,91,.08), transparent 45%),
+        var(--paper);
+      font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: .22;
+      background-image: radial-gradient(var(--line) .7px, transparent .7px);
+      background-size: 8px 8px;
+    }
+    main { width: min(1180px, calc(100vw - 32px)); margin: 0 auto; padding: 42px 0; position: relative; }
+    header { border-bottom: 2px solid var(--ink); padding-bottom: 24px; margin-bottom: 24px; }
+    h1 { font-size: clamp(34px, 6vw, 76px); line-height: .92; margin: 0; max-width: 980px; letter-spacing: 0; }
+    .sub { color: var(--muted); font-size: 17px; max-width: 780px; margin: 16px 0 0; }
+    .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 22px 0 26px; }
+    .metric { background: var(--panel); border: 1px solid var(--line); padding: 16px; box-shadow: var(--shadow); }
+    .metric b { display: block; font-size: 28px; }
+    .metric span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+    .layout { display: grid; grid-template-columns: 430px minmax(0, 1fr); gap: 18px; align-items: start; }
+    .rank-list { display: grid; gap: 10px; position: sticky; top: 18px; }
+    .rank-row {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 44px minmax(0,1fr) 96px 58px;
+      gap: 10px;
+      align-items: center;
+      text-align: left;
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      padding: 12px;
+      cursor: pointer;
+      box-shadow: 0 8px 18px rgba(48,36,20,.06);
+    }
+    .rank-row:hover, .rank-row.active { border-color: var(--ink); transform: translateY(-1px); }
+    .rank { font: 700 14px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }
+    .row-main strong, .row-main small { display: block; min-width: 0; overflow-wrap: anywhere; }
+    .row-main small { color: var(--muted); margin-top: 4px; }
+    .damage-cell { display: grid; gap: 5px; }
+    .damage-number { font-weight: 800; }
+    .bar { height: 8px; border: 1px solid var(--line); background: var(--wash); overflow: hidden; }
+    .bar span { display: block; height: 100%; background: var(--accent); }
+    .badge { font-size: 12px; font-weight: 800; border: 1px solid var(--line); padding: 5px 7px; text-align: center; }
+    .badge.win { color: var(--accent-2); border-color: var(--accent-2); }
+    .badge.open { color: var(--muted); }
+    .detail { display: none; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); padding: 22px; }
+    .detail.active { display: block; }
+    .eyebrow { margin: 0 0 8px; color: var(--accent); font: 800 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: .12em; }
+    h2 { font-size: 32px; line-height: 1.05; margin: 0 0 16px; letter-spacing: 0; }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .metrics span { background: var(--wash); padding: 10px; color: var(--muted); }
+    .metrics b { color: var(--ink); font-size: 20px; display: block; }
+    .timeline { display: grid; gap: 12px; margin-top: 22px; }
+    .turn { border-top: 1px solid var(--line); padding-top: 14px; }
+    .turn h4 { margin: 0 0 8px; font-size: 15px; }
+    ol, ul { margin: 0; padding-left: 22px; }
+    li { margin: 6px 0; }
+    .trace { margin-top: 22px; padding-top: 18px; border-top: 2px solid var(--ink); }
+    .trace h3 { margin: 0 0 10px; }
+    @media (max-width: 880px) {
+      main { width: min(100vw - 22px, 680px); padding-top: 24px; }
+      .summary, .layout, .metrics { grid-template-columns: 1fr; }
+      .rank-list { position: static; }
+      .rank-row { grid-template-columns: 34px minmax(0,1fr); }
+      .damage-cell, .badge { grid-column: 2; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ironclad_louse_defend_over_damage Exact Strategy</h1>
+    <p class="sub">Ranked combat action lines by victory, actual HP loss, turn count, action count, and solver score. Select a row to inspect actions and enemy turn traces.</p>
+  </header>
+  <section class="summary" aria-label="Summary metrics">
+    <div class="metric"><b>1</b><span>Strategies</span></div>
+    <div class="metric"><b>1</b><span>Victories</span></div>
+    <div class="metric"><b>0</b><span>Best Damage</span></div>
+    <div class="metric"><b>ironclad_louse_defend_over_damage</b><span>Top Line</span></div>
+  </section>
+  <section class="layout">
+    <nav class="rank-list" aria-label="Strategy ranking">
+      
+            <button class="rank-row" data-index="0" aria-label="Show ironclad_louse_defend_over_damage">
+              <span class="rank">#1</span>
+              <span class="row-main">
+                <strong>ironclad_louse_defend_over_damage</strong>
+                <small>optimal_no_damage · 3 turns · ending HP 26</small>
+              </span>
+              <span class="damage-cell">
+                <span class="damage-number">0</span>
+                <span class="bar" aria-hidden="true"><span style="width:2%"></span></span>
+              </span>
+              <span class="badge win">Win</span>
+            </button>
+            
+    </nav>
+    <section aria-live="polite">
+      
+            <article class="detail active" data-detail="0">
+              <div class="detail-head">
+                <p class="eyebrow">Rank #1</p>
+                <h2>ironclad_louse_defend_over_damage</h2>
+                <div class="metrics">
+                  <span><b>0</b> actual damage</span>
+                  <span><b>26</b> ending HP</span>
+                  <span><b>3</b> turns</span>
+                  <span><b>5</b> actions</span>
+                </div>
+              </div>
+              <div class="timeline"><section class="turn"><h4>Turn 1</h4><ol><li>Play Impervious -&gt; self</li><li>End turn</li><li>Play Bash -&gt; Louse Progenitor</li><li>End turn</li><li>Play Bludgeon -&gt; Louse Progenitor</li></ol></section></div>
+              <div class="trace">
+                <h3>Enemy Trace</h3>
+                <ul><li><b>Turn 1</b>: enemy intent Attack 9, Debuff; player 20 HP / 30 block -> 20 HP / 0 block, 0 damage</li><li><b>Turn 2</b>: enemy intent Defend, Buff; player 20 HP / 0 block -> 20 HP / 0 block, 0 damage</li></ul>
+              </div>
+            </article>
+            
+    </section>
+  </section>
+</main>
+<script type="application/json" id="combat-data">[{&quot;scenario&quot;: &quot;ironclad_louse_defend_over_damage&quot;, &quot;status&quot;: &quot;optimal_no_damage&quot;, &quot;victory&quot;: true, &quot;death&quot;: false, &quot;starting_hp&quot;: 20, &quot;ending_hp&quot;: 26, &quot;damage_taken&quot;: 0, &quot;turns&quot;: 3, &quot;final_decision&quot;: &quot;card_reward&quot;, &quot;score&quot;: 999996950, &quot;actions&quot;: [{&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 4, &quot;card_id&quot;: &quot;CARD.IMPERVIOUS&quot;, &quot;card&quot;: &quot;Impervious&quot;, &quot;target_type&quot;: &quot;Self&quot;, &quot;turn&quot;: 1}, {&quot;action&quot;: &quot;end_turn&quot;, &quot;turn&quot;: 1}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;card_id&quot;: &quot;CARD.BASH&quot;, &quot;card&quot;: &quot;Bash&quot;, &quot;target_type&quot;: &quot;AnyEnemy&quot;, &quot;target_index&quot;: 0, &quot;target&quot;: &quot;Louse Progenitor&quot;, &quot;turn&quot;: 2}, {&quot;action&quot;: &quot;end_turn&quot;, &quot;turn&quot;: 2}, {&quot;action&quot;: &quot;play_card&quot;, &quot;card_index&quot;: 0, &quot;card_id&quot;: &quot;CARD.BLUDGEON&quot;, &quot;card&quot;: &quot;Bludgeon&quot;, &quot;target_type&quot;: &quot;AnyEnemy&quot;, &quot;target_index&quot;: 0, &quot;target&quot;: &quot;Louse Progenitor&quot;, &quot;turn&quot;: 3}], &quot;enemy_trace&quot;: [{&quot;turn&quot;: 1, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Louse Progenitor&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;Attack&quot;, &quot;damage&quot;: 9}, {&quot;type&quot;: &quot;Debuff&quot;}], &quot;intends_attack&quot;: true}], &quot;player_before&quot;: {&quot;hp&quot;: 20, &quot;block&quot;: 30}, &quot;player_after&quot;: {&quot;hp&quot;: 20, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 0, &quot;player_powers_changed&quot;: {&quot;before&quot;: [], &quot;after&quot;: [{&quot;name&quot;: &quot;Frail&quot;, &quot;description&quot;: &quot;While Frail, gain 25% less Block from cards.&quot;, &quot;amount&quot;: 2}]}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Louse Progenitor&quot;, &quot;hp&quot;: 40, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Curl Up&quot;, &quot;description&quot;: &quot;When damaged, rolls up and gains block. (Once per combat)&quot;, &quot;amount&quot;: 14}]}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Louse Progenitor&quot;, &quot;hp&quot;: 40, &quot;block&quot;: 0, &quot;powers&quot;: [{&quot;name&quot;: &quot;Curl Up&quot;, &quot;description&quot;: &quot;When damaged, rolls up and gains block. (Once per combat)&quot;, &quot;amount&quot;: 14}]}]}, {&quot;turn&quot;: 2, &quot;enemy_intents_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Louse Progenitor&quot;, &quot;intents&quot;: [{&quot;type&quot;: &quot;Defend&quot;}, {&quot;type&quot;: &quot;Buff&quot;}], &quot;intends_attack&quot;: false}], &quot;player_before&quot;: {&quot;hp&quot;: 20, &quot;block&quot;: 0}, &quot;player_after&quot;: {&quot;hp&quot;: 20, &quot;block&quot;: 0}, &quot;damage_taken&quot;: 0, &quot;player_powers_changed&quot;: {&quot;before&quot;: [{&quot;name&quot;: &quot;Frail&quot;, &quot;description&quot;: &quot;While Frail, gain 25% less Block from cards.&quot;, &quot;amount&quot;: 2}], &quot;after&quot;: [{&quot;name&quot;: &quot;Frail&quot;, &quot;description&quot;: &quot;While Frail, gain 25% less Block from cards.&quot;, &quot;amount&quot;: 1}]}, &quot;enemies_before&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Louse Progenitor&quot;, &quot;hp&quot;: 32, &quot;block&quot;: 14, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 2}]}], &quot;enemies_after&quot;: [{&quot;index&quot;: 0, &quot;name&quot;: &quot;Louse Progenitor&quot;, &quot;hp&quot;: 32, &quot;block&quot;: 14, &quot;powers&quot;: [{&quot;name&quot;: &quot;Vulnerable&quot;, &quot;description&quot;: &quot;Vulnerable creatures take 50% more damage from Attacks.&quot;, &quot;amount&quot;: 1}, {&quot;name&quot;: &quot;Strength&quot;, &quot;description&quot;: &quot;Strength adds additional damage to Attacks.&quot;, &quot;amount&quot;: 5}]}]}], &quot;unique_states_expanded&quot;: 62, &quot;states_evaluated&quot;: 62, &quot;branch_evaluations&quot;: 179, &quot;branches_started&quot;: 179, &quot;worker_count&quot;: 4, &quot;duplicate_states_merged&quot;: 16, &quot;proof_summary&quot;: &quot;Exhaustive exact search enumerated every legal deterministic card play and end_turn action reachable from combat_play states, replaying each branch through the headless engine. Equivalent states were merged by a canonical key containing player HP/block/powers, energy, hand, enemy HP/block/intents/powers, and hidden draw/discard pile IDs. Branch-and-bound pruning discarded only states that could no longer beat the best proven win by the objective: lower actual HP loss, then fewer turns, then fewer actions. The best exhausted result takes zero damage, so it is optimal under the objective.&quot;, &quot;limits_hit&quot;: [], &quot;unsupported_features&quot;: [], &quot;errors&quot;: [], &quot;artifact&quot;: &quot;artifacts/ironclad_louse_defend_over_damage_exact.md&quot;}]</script>
+<script>
+  const rows = Array.from(document.querySelectorAll('.rank-row'));
+  const details = Array.from(document.querySelectorAll('.detail'));
+  function show(index) {
+    rows.forEach((row, i) => row.classList.toggle('active', i === index));
+    details.forEach((detail, i) => detail.classList.toggle('active', i === index));
+  }
+  rows.forEach((row, i) => row.addEventListener('click', () => show(i)));
+  show(0);
+</script>
+</body>
+</html>

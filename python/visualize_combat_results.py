@@ -283,6 +283,21 @@ def _render_html(records: List[Record], title: str) -> str:
 """
 
 
+def write_html_report(
+    records: List[Record],
+    output: Path | str,
+    *,
+    title: str = "Combat Strategy Visualizer",
+) -> Path:
+    """Write a standalone HTML strategy report for one or more solver result records."""
+
+    out = Path(output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ranked = sorted(_as_records(records), key=_rank_key)
+    out.write_text(_render_html(ranked, title), encoding="utf-8")
+    return out
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", help="JSON result file or ranked result array")
@@ -291,12 +306,10 @@ def main(argv: List[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     with open(args.input, "r", encoding="utf-8") as f:
-        records = sorted(_as_records(json.load(f)), key=_rank_key)
+        records = _as_records(json.load(f))
 
-    output = Path(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(_render_html(records, args.title), encoding="utf-8")
-    print(output)
+    path = write_html_report(records, args.output, title=args.title)
+    print(path)
     return 0
 
 

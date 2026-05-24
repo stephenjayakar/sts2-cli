@@ -16,10 +16,10 @@ Status: `infeasible_no_damage`
 
 ## Final Line
 
-1. play_card Bash[2] -> enemy 0 (turn 1)
-2. play_card Defend[0] (turn 1)
-3. end_turn (turn 1)
-4. play_card Bludgeon[2] -> enemy 0 (turn 2)
+1. play_card Bludgeon[1] -> enemy 0 (turn 1)
+2. end_turn (turn 1)
+3. play_card Defend[1] (turn 2)
+4. play_card Bash[0] -> enemy 0 (turn 2)
 5. end_turn (turn 2)
 6. play_card Bludgeon[0] -> enemy 0 (turn 3)
 
@@ -52,30 +52,25 @@ The exact solver replayed independent branch prefixes through a pool of `4` sepa
     ],
     "player_before": {
       "hp": 25,
-      "block": 5
-    },
-    "player_after": {
-      "hp": 13,
       "block": 0
     },
-    "damage_taken": 12,
+    "player_after": {
+      "hp": 8,
+      "block": 0
+    },
+    "damage_taken": 17,
     "player_powers_changed": {},
     "enemies_before": [
       {
         "index": 0,
         "name": "Byrdonis",
-        "hp": 74,
+        "hp": 50,
         "block": 0,
         "powers": [
           {
             "name": "Territorial",
             "description": "At the end of its turn, gains 1 Strength.",
             "amount": 1
-          },
-          {
-            "name": "Vulnerable",
-            "description": "Vulnerable creatures take 50% more damage from Attacks.",
-            "amount": 2
           }
         ]
       }
@@ -84,17 +79,12 @@ The exact solver replayed independent branch prefixes through a pool of `4` sepa
       {
         "index": 0,
         "name": "Byrdonis",
-        "hp": 74,
+        "hp": 50,
         "block": 0,
         "powers": [
           {
             "name": "Territorial",
             "description": "At the end of its turn, gains 1 Strength.",
-            "amount": 1
-          },
-          {
-            "name": "Vulnerable",
-            "description": "Vulnerable creatures take 50% more damage from Attacks.",
             "amount": 1
           },
           {
@@ -123,20 +113,20 @@ The exact solver replayed independent branch prefixes through a pool of `4` sepa
       }
     ],
     "player_before": {
-      "hp": 13,
-      "block": 0
+      "hp": 8,
+      "block": 5
     },
     "player_after": {
       "hp": 1,
       "block": 0
     },
-    "damage_taken": 12,
+    "damage_taken": 7,
     "player_powers_changed": {},
     "enemies_before": [
       {
         "index": 0,
         "name": "Byrdonis",
-        "hp": 26,
+        "hp": 42,
         "block": 0,
         "powers": [
           {
@@ -145,14 +135,14 @@ The exact solver replayed independent branch prefixes through a pool of `4` sepa
             "amount": 1
           },
           {
-            "name": "Vulnerable",
-            "description": "Vulnerable creatures take 50% more damage from Attacks.",
-            "amount": 1
-          },
-          {
             "name": "Strength",
             "description": "Strength adds additional damage to Attacks.",
             "amount": 1
+          },
+          {
+            "name": "Vulnerable",
+            "description": "Vulnerable creatures take 50% more damage from Attacks.",
+            "amount": 2
           }
         ]
       }
@@ -161,7 +151,7 @@ The exact solver replayed independent branch prefixes through a pool of `4` sepa
       {
         "index": 0,
         "name": "Byrdonis",
-        "hp": 26,
+        "hp": 42,
         "block": 0,
         "powers": [
           {
@@ -173,6 +163,11 @@ The exact solver replayed independent branch prefixes through a pool of `4` sepa
             "name": "Strength",
             "description": "Strength adds additional damage to Attacks.",
             "amount": 2
+          },
+          {
+            "name": "Vulnerable",
+            "description": "Vulnerable creatures take 50% more damage from Attacks.",
+            "amount": 1
           }
         ]
       }

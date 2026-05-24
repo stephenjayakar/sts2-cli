@@ -20,6 +20,8 @@ import subprocess
 import sys
 import random
 import os
+from typing import Callable, Optional
+
 from game_log import GameLogger
 
 VALID_CHARACTERS = ["Ironclad", "Silent", "Defect", "Regent", "Necrobinder"]
@@ -39,9 +41,42 @@ PROJECT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
                        "src", "Sts2Headless", "Sts2Headless.csproj")
 
 
-def play_run(seed: str, character: str = "Ironclad", verbose: bool = True, log: bool = True):
-    """Play a complete run and return the result."""
+def _progress_snapshot(step: int, state: dict) -> dict:
+    player = state.get("player") or {}
+    return {
+        "step": step,
+        "decision": state.get("decision", ""),
+        "act": state.get("act"),
+        "floor": state.get("floor"),
+        "hp": player.get("hp"),
+        "max_hp": player.get("max_hp"),
+        "gold": player.get("gold"),
+        "deck_size": player.get("deck_size"),
+        "round": state.get("round"),
+        "energy": state.get("energy"),
+    }
+
+
+def play_run(
+    seed: str,
+    character: str = "Ironclad",
+    verbose: bool = True,
+    log: bool = True,
+    on_progress: Optional[Callable[[dict], None]] = None,
+):
+    """Play a complete run and return the result.
+
+    on_progress receives dict events: run_progress, run_finished (via return value).
+  """
     logger = GameLogger(character, seed, enabled=log)
+
+    def emit_progress(step: int, state: dict, *, event: str = "run_progress") -> None:
+        if on_progress is None:
+            return
+        payload = {"event": event, "seed": seed, **_progress_snapshot(step, state)}
+        if event == "run_progress" and state.get("decision") == "game_over":
+            payload["victory"] = state.get("victory", False)
+        on_progress(payload)
     proc = subprocess.Popen(
         [DOTNET, "run", "--no-build", "--project", PROJECT],
         stdin=subprocess.PIPE,
@@ -99,6 +134,7 @@ def play_run(seed: str, character: str = "Ironclad", verbose: bool = True, log: 
 
         # Start run
         state = send({"cmd": "start_run", "character": character, "seed": seed})
+        emit_progress(0, state)
 
         step = 0
         max_steps = 500  # Safety limit
@@ -113,6 +149,7 @@ def play_run(seed: str, character: str = "Ironclad", verbose: bool = True, log: 
                 break
 
             decision = state.get("decision", "")
+            emit_progress(step, state)
 
             # Stuck detection — use comprehensive state key
             hand_len = len(state.get("hand", []))

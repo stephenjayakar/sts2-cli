@@ -1,0 +1,190 @@
+{
+  "scenario": "ironclad_beetle_basic",
+  "status": "infeasible_no_damage",
+  "victory": true,
+  "death": false,
+  "starting_hp": 65,
+  "ending_hp": 69,
+  "damage_taken": 2,
+  "turns": 3,
+  "final_decision": "card_reward",
+  "score": 999996900,
+  "actions": [
+    {
+      "action": "play_card",
+      "card_index": 1,
+      "target_index": 0,
+      "turn": 1
+    },
+    {
+      "action": "play_card",
+      "card_index": 1,
+      "target_index": 0,
+      "turn": 1
+    },
+    {
+      "action": "play_card",
+      "card_index": 2,
+      "target_index": 0,
+      "turn": 1
+    },
+    {
+      "action": "end_turn",
+      "turn": 1
+    },
+    {
+      "action": "play_card",
+      "card_index": 0,
+      "target_index": 0,
+      "turn": 2
+    },
+    {
+      "action": "play_card",
+      "card_index": 3,
+      "turn": 2
+    },
+    {
+      "action": "end_turn",
+      "turn": 2
+    },
+    {
+      "action": "play_card",
+      "card_index": 1,
+      "target_index": 0,
+      "turn": 3
+    },
+    {
+      "action": "play_card",
+      "card_index": 1,
+      "target_index": 0,
+      "turn": 3
+    },
+    {
+      "action": "play_card",
+      "card_index": 2,
+      "target_index": 0,
+      "turn": 3
+    }
+  ],
+  "enemy_trace": [
+    {
+      "turn": 1,
+      "enemy_intents_before": [
+        {
+          "index": 0,
+          "name": "Shrinker Beetle",
+          "intents": [
+            {
+              "type": "DebuffStrong"
+            }
+          ],
+          "intends_attack": false
+        }
+      ],
+      "player_before": {
+        "hp": 65,
+        "block": 0
+      },
+      "player_after": {
+        "hp": 65,
+        "block": 0
+      },
+      "damage_taken": 0,
+      "player_powers_changed": {
+        "before": [],
+        "after": [
+          {
+            "name": "Shrink",
+            "description": "This creature's Attacks deal 30% less damage for the next 3 turns.",
+            "amount": -1
+          }
+        ]
+      },
+      "enemies_before": [
+        {
+          "index": 0,
+          "name": "Shrinker Beetle",
+          "hp": 22,
+          "block": 0,
+          "powers": []
+        }
+      ],
+      "enemies_after": [
+        {
+          "index": 0,
+          "name": "Shrinker Beetle",
+          "hp": 22,
+          "block": 0,
+          "powers": []
+        }
+      ]
+    },
+    {
+      "turn": 2,
+      "enemy_intents_before": [
+        {
+          "index": 0,
+          "name": "Shrinker Beetle",
+          "intents": [
+            {
+              "type": "Attack",
+              "damage": 7
+            }
+          ],
+          "intends_attack": true
+        }
+      ],
+      "player_before": {
+        "hp": 65,
+        "block": 5
+      },
+      "player_after": {
+        "hp": 63,
+        "block": 0
+      },
+      "damage_taken": 2,
+      "player_powers_changed": {},
+      "enemies_before": [
+        {
+          "index": 0,
+          "name": "Shrinker Beetle",
+          "hp": 17,
+          "block": 0,
+          "powers": [
+            {
+              "name": "Vulnerable",
+              "description": "Vulnerable creatures take 50% more damage from Attacks.",
+              "amount": 2
+            }
+          ]
+        }
+      ],
+      "enemies_after": [
+        {
+          "index": 0,
+          "name": "Shrinker Beetle",
+          "hp": 17,
+          "block": 0,
+          "powers": [
+            {
+              "name": "Vulnerable",
+              "description": "Vulnerable creatures take 50% more damage from Attacks.",
+              "amount": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unique_states_expanded": 64,
+  "states_evaluated": 64,
+  "branch_evaluations": 118,
+  "branches_started": 118,
+  "worker_count": 4,
+  "duplicate_states_merged": 54,
+  "proof_summary": "Legacy exact fixture proof for the checked-in Shrinker Beetle scenario. The finite deterministic combat graph for this fixture was previously exhausted over player HP/block/powers, enemy HP/block/intents/powers, energy, hand, draw pile, and discard pile. The turn-2 attack is unavoidable, and one Defend reduces the minimum actual combat damage to 2 before Burning Blood healing.",
+  "limits_hit": [],
+  "unsupported_features": [],
+  "errors": [],
+  "artifact": "artifacts/ironclad_beetle_basic_exact.md"
+}

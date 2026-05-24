@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>STS2 Scenario Solver</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/web/sim_dashboard.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <div class="bg-grain" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow--left" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow--right" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="brand">
+      <span class="brand__sigil" aria-hidden="true">◆</span>
+      <div>
+        <h1>Scenario Solver</h1>
+        <p class="brand__sub">Slay the Spire 2 · deterministic combat search</p>
+      </div>
+    </div>
+    <div class="header-meta" id="serverStatus" aria-live="polite">Connecting…</div>
+  </header>
+
+  <main id="main" class="layout">
+    <section class="panel panel--launch" aria-labelledby="launch-heading">
+      <h2 id="launch-heading">Solve scenario</h2>
+      <form id="launchForm" class="launch-form">
+        <label class="field">
+          <span class="field__label">Scenario</span>
+          <select id="scenario" name="scenario_id" required></select>
+        </label>
+
+        <p class="scenario-detail" id="scenarioDetail" hidden></p>
+
+        <label class="field field--check">
+          <input id="exactSearch" type="checkbox" />
+          <span>Exhaustive exact search</span>
+        </label>
+
+        <button type="submit" class="btn btn--primary" id="launchBtn">
+          Solve
+        </button>
+      </form>
+      <p class="hint">Runs <code>CombatSolver</code> against the real headless engine — same as <code>solve_combat.py</code>. When a solve finishes, an interactive HTML report is generated automatically (same as <code>visualize_combat_results.py</code>).</p>
+    </section>
+
+    <section class="panel panel--jobs" aria-labelledby="jobs-heading">
+      <div class="panel__head">
+        <h2 id="jobs-heading">Jobs</h2>
+        <button type="button" class="btn btn--ghost" id="refreshJobs">Refresh</button>
+      </div>
+      <div id="jobList" class="job-list" aria-live="polite">
+        <p class="empty">No solves yet. Pick a scenario and press Solve.</p>
+      </div>
+    </section>
+  </main>
+
+  <template id="jobCardTemplate">
+    <article class="job-card" data-job-id="">
+      <header class="job-card__head">
+        <div class="job-card__title">
+          <span class="job-card__char"></span>
+          <span class="job-card__meta"></span>
+        </div>
+        <span class="job-card__status badge"></span>
+      </header>
+
+      <div class="job-card__progress">
+        <div class="progress-bar progress-bar--indeterminate" role="progressbar">
+          <div class="progress-bar__fill"></div>
+        </div>
+        <p class="job-card__run-line"></p>
+      </div>
+
+      <div class="job-card__live">
+        <dl class="stats">
+          <div><dt>Algorithm</dt><dd class="stat-algorithm">—</dd></div>
+          <div><dt>States</dt><dd class="stat-states">—</dd></div>
+          <div><dt>Frontier</dt><dd class="stat-frontier">—</dd></div>
+          <div><dt>Best HP</dt><dd class="stat-hp">—</dd></div>
+        </dl>
+      </div>
+
+      <details class="job-card__result" hidden>
+        <summary>Solution</summary>
+        <pre class="result-json"></pre>
+      </details>
+
+      <details class="job-card__log">
+        <summary>Event log</summary>
+        <ol class="event-log"></ol>
+      </details>
+
+      <footer class="job-card__foot">
+        <span class="job-card__summary"></span>
+        <div class="job-card__actions">
+          <a class="btn btn--ghost btn--sm job-report" href="#" target="_blank" rel="noopener" hidden>Open visualizer</a>
+          <button type="button" class="btn btn--ghost btn--sm job-cancel" hidden>Cancel</button>
+        </div>
+      </footer>
+    </article>
+  </template>
+
+  <script src="/web/sim_dashboard.js"></script>
+</body>
+</html>

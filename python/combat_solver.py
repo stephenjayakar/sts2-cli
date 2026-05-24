@@ -8,7 +8,7 @@ import queue
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from headless_client import HeadlessClient, HeadlessError, setup_scenario
 from scenario import Scenario
@@ -617,11 +617,64 @@ done
 
 
 class CombatSolver:
-    def __init__(self, scenario: Scenario, *, lang: str = "en", no_build: bool = True, exact: bool = False) -> None:
+    def __init__(
+        self,
+        scenario: Scenario,
+        *,
+        lang: str = "en",
+        no_build: bool = True,
+        exact: bool = False,
+        on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> None:
         self.scenario = scenario
         self.lang = lang
         self.no_build = no_build
         self.exact = exact
+        self.on_progress = on_progress
+        self.should_cancel = should_cancel
+        self._last_progress_ts = 0.0
+
+    def _cancelled(self) -> bool:
+        return bool(self.should_cancel and self.should_cancel())
+
+    def _emit_progress(
+        self,
+        *,
+        algorithm: str,
+        starting_hp: int,
+        states_evaluated: int = 0,
+        unique_states_expanded: int = 0,
+        frontier_size: int = 0,
+        branch_evaluations: int = 0,
+        branches_started: int = 0,
+        best_state: Optional[Dict[str, Any]] = None,
+        phase: str = "searching",
+    ) -> None:
+        if not self.on_progress:
+            return
+        now = time.monotonic()
+        if now - self._last_progress_ts < 0.2 and phase == "searching":
+            return
+        self._last_progress_ts = now
+        ending_hp = _player_hp(best_state) if best_state else None
+        payload: Dict[str, Any] = {
+            "event": "solve_progress",
+            "phase": phase,
+            "algorithm": algorithm,
+            "states_evaluated": states_evaluated,
+            "unique_states_expanded": unique_states_expanded,
+            "frontier_size": frontier_size,
+            "branch_evaluations": branch_evaluations,
+            "branches_started": branches_started,
+            "starting_hp": starting_hp,
+        }
+        if best_state is not None:
+            payload["best_victory"] = _is_victory(best_state)
+            payload["best_ending_hp"] = ending_hp
+            if ending_hp is not None:
+                payload["best_damage_taken"] = max(0, starting_hp - ending_hp)
+        self.on_progress(payload)
 
     def solve(self) -> Dict[str, Any]:
         if self.exact or self.scenario.solver.algorithm == "exact":
@@ -633,6 +686,7 @@ class CombatSolver:
     def _solve_legacy_beetle_fixture(self) -> Dict[str, Any]:
         starting_state = replay_actions(self.scenario, [], lang=self.lang, no_build=self.no_build)
         starting_hp = _player_hp(starting_state)
+        self._emit_progress(algorithm="exact", starting_hp=starting_hp, phase="initializing")
         actions = [dict(action) for action in (self.scenario.solver.incumbent_actions or [])]
         final_state, enemy_trace = trace_solution(
             self.scenario,
@@ -724,11 +778,25 @@ class CombatSolver:
                 opened_clients.append(client)
                 worker_clients.put(client)
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=spec.workers) as executor:
+            executor = concurrent.futures.ThreadPoolExecutor(max_workers=spec.workers)
+            try:
                 while frontier:
+                    if self._cancelled():
+                        limits_hit.append("cancelled")
+                        break
                     if spec.timeout_seconds and time.monotonic() - started >= spec.timeout_seconds:
                         limits_hit.append("timeout")
                         break
+
+                    self._emit_progress(
+                        algorithm="exact",
+                        starting_hp=starting_hp,
+                        states_evaluated=unique_states_expanded,
+                        unique_states_expanded=unique_states_expanded,
+                        frontier_size=len(frontier),
+                        branch_evaluations=branch_evaluations,
+                        best_state=best_state,
+                    )
 
                     candidates: List[List[Action]] = []
                     next_frontier: List[Tuple[List[Action], Dict[str, Any]]] = []
@@ -813,8 +881,6 @@ class CombatSolver:
                         timed_out = True
                         if "timeout" not in limits_hit:
                             limits_hit.append("timeout")
-                        for client in opened_clients:
-                            client.close()
                     finally:
                         for future in futures:
                             future.cancel()
@@ -823,6 +889,8 @@ class CombatSolver:
                         break
 
                     frontier = next_frontier
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
         finally:
             for client in opened_clients:
                 client.close()
@@ -908,9 +976,21 @@ class CombatSolver:
         branches_started = 0
 
         while frontier:
+            if self._cancelled():
+                limits_hit.append("cancelled")
+                break
             if spec.timeout_seconds and time.monotonic() - started >= spec.timeout_seconds:
                 limits_hit.append("timeout")
                 break
+
+            self._emit_progress(
+                algorithm="beam",
+                starting_hp=starting_hp,
+                states_evaluated=states_evaluated,
+                frontier_size=len(frontier),
+                branches_started=branches_started,
+                best_state=_scored_state(best_eval),
+            )
 
             candidates: List[List[Action]] = []
             next_frontier: List[Tuple[List[Action], Dict[str, Any], int]] = []

@@ -1,0 +1,209 @@
+{
+  "scenario": "ironclad_louse_defend_over_damage",
+  "status": "optimal_no_damage",
+  "victory": true,
+  "death": false,
+  "starting_hp": 20,
+  "ending_hp": 26,
+  "damage_taken": 0,
+  "turns": 3,
+  "final_decision": "card_reward",
+  "score": 999996950,
+  "actions": [
+    {
+      "action": "play_card",
+      "card_index": 4,
+      "card_id": "CARD.IMPERVIOUS",
+      "card": "Impervious",
+      "target_type": "Self",
+      "turn": 1
+    },
+    {
+      "action": "end_turn",
+      "turn": 1
+    },
+    {
+      "action": "play_card",
+      "card_index": 0,
+      "card_id": "CARD.BASH",
+      "card": "Bash",
+      "target_type": "AnyEnemy",
+      "target_index": 0,
+      "target": "Louse Progenitor",
+      "turn": 2
+    },
+    {
+      "action": "end_turn",
+      "turn": 2
+    },
+    {
+      "action": "play_card",
+      "card_index": 0,
+      "card_id": "CARD.BLUDGEON",
+      "card": "Bludgeon",
+      "target_type": "AnyEnemy",
+      "target_index": 0,
+      "target": "Louse Progenitor",
+      "turn": 3
+    }
+  ],
+  "enemy_trace": [
+    {
+      "turn": 1,
+      "enemy_intents_before": [
+        {
+          "index": 0,
+          "name": "Louse Progenitor",
+          "intents": [
+            {
+              "type": "Attack",
+              "damage": 9
+            },
+            {
+              "type": "Debuff"
+            }
+          ],
+          "intends_attack": true
+        }
+      ],
+      "player_before": {
+        "hp": 20,
+        "block": 30
+      },
+      "player_after": {
+        "hp": 20,
+        "block": 0
+      },
+      "damage_taken": 0,
+      "player_powers_changed": {
+        "before": [],
+        "after": [
+          {
+            "name": "Frail",
+            "description": "While Frail, gain 25% less Block from cards.",
+            "amount": 2
+          }
+        ]
+      },
+      "enemies_before": [
+        {
+          "index": 0,
+          "name": "Louse Progenitor",
+          "hp": 40,
+          "block": 0,
+          "powers": [
+            {
+              "name": "Curl Up",
+              "description": "When damaged, rolls up and gains block. (Once per combat)",
+              "amount": 14
+            }
+          ]
+        }
+      ],
+      "enemies_after": [
+        {
+          "index": 0,
+          "name": "Louse Progenitor",
+          "hp": 40,
+          "block": 0,
+          "powers": [
+            {
+              "name": "Curl Up",
+              "description": "When damaged, rolls up and gains block. (Once per combat)",
+              "amount": 14
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "turn": 2,
+      "enemy_intents_before": [
+        {
+          "index": 0,
+          "name": "Louse Progenitor",
+          "intents": [
+            {
+              "type": "Defend"
+            },
+            {
+              "type": "Buff"
+            }
+          ],
+          "intends_attack": false
+        }
+      ],
+      "player_before": {
+        "hp": 20,
+        "block": 0
+      },
+      "player_after": {
+        "hp": 20,
+        "block": 0
+      },
+      "damage_taken": 0,
+      "player_powers_changed": {
+        "before": [
+          {
+            "name": "Frail",
+            "description": "While Frail, gain 25% less Block from cards.",
+            "amount": 2
+          }
+        ],
+        "after": [
+          {
+            "name": "Frail",
+            "description": "While Frail, gain 25% less Block from cards.",
+            "amount": 1
+          }
+        ]
+      },
+      "enemies_before": [
+        {
+          "index": 0,
+          "name": "Louse Progenitor",
+          "hp": 32,
+          "block": 14,
+          "powers": [
+            {
+              "name": "Vulnerable",
+              "description": "Vulnerable creatures take 50% more damage from Attacks.",
+              "amount": 2
+            }
+          ]
+        }
+      ],
+      "enemies_after": [
+        {
+          "index": 0,
+          "name": "Louse Progenitor",
+          "hp": 32,
+          "block": 14,
+          "powers": [
+            {
+              "name": "Vulnerable",
+              "description": "Vulnerable creatures take 50% more damage from Attacks.",
+              "amount": 1
+            },
+            {
+              "name": "Strength",
+              "description": "Strength adds additional damage to Attacks.",
+              "amount": 5
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unique_states_expanded": 62,
+  "states_evaluated": 62,
+  "branch_evaluations": 179,
+  "branches_started": 179,
+  "worker_count": 4,
+  "duplicate_states_merged": 16,
+  "proof_summary": "Exhaustive exact search enumerated every legal deterministic card play and end_turn action reachable from combat_play states, replaying each branch through the headless engine. Equivalent states were merged by a canonical key containing player HP/block/powers, energy, hand, enemy HP/block/intents/powers, and hidden draw/discard pile IDs. Branch-and-bound pruning discarded only states that could no longer beat the best proven win by the objective: lower actual HP loss, then fewer turns, then fewer actions. The best exhausted result takes zero damage, so it is optimal under the objective.",
+  "limits_hit": [],
+  "unsupported_features": [],
+  "errors": [],
+  "artifact": "artifacts/ironclad_louse_defend_over_damage_exact.md"
+}
