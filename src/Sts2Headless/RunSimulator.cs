@@ -12,6 +12,7 @@ using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Characters;
+using MegaCrit.Sts2.Core.Models.Acts;
 using MegaCrit.Sts2.Core.Multiplayer;
 using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
@@ -22,11 +23,14 @@ using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Models.Powers;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Random;
 using MegaCrit.Sts2.Core.TestSupport;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Entities.Rngs;
+using MegaCrit.Sts2.Core.Saves.Runs;
 using MegaCrit.Sts2.Core.Unlocks;
 
 namespace Sts2Headless;
@@ -102,6 +106,9 @@ internal class LocLookup
         Load(Path.Combine(baseDir, "localization_zhs"), _zhs);
     }
 
+    private static readonly System.Text.RegularExpressions.Regex BbCodeRegex =
+        new(@"\[/?[a-zA-Z_][a-zA-Z0-9_=]*\]", System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private static void Load(string dir, Dictionary<string, Dictionary<string, string>> target)
     {
         if (!Directory.Exists(dir)) return;
@@ -111,7 +118,13 @@ internal class LocLookup
             {
                 var name = Path.GetFileNameWithoutExtension(file);
                 var data = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(file));
-                if (data != null) target[name] = data;
+                if (data != null)
+                {
+                    var cleaned = new Dictionary<string, string>(data.Count);
+                    foreach (var kv in data)
+                        cleaned[kv.Key] = StripBBCode(kv.Value);
+                    target[name] = cleaned;
+                }
             }
             catch { }
         }
@@ -132,7 +145,7 @@ internal class LocLookup
     /// <summary>Strip BBCode tags like [gold], [/blue], [b], [sine], etc.</summary>
     private static string StripBBCode(string text)
     {
-        return System.Text.RegularExpressions.Regex.Replace(text, @"\[/?[a-zA-Z_][a-zA-Z0-9_=]*\]", "");
+        return text.IndexOf('[') >= 0 ? BbCodeRegex.Replace(text, "") : text;
     }
 
     /// <summary>Language for JSON output: "en" or "zh". Default: "en".</summary>
@@ -143,11 +156,12 @@ internal class LocLookup
     {
         if (Lang == "zh")
         {
-            var zh = _zhs.GetValueOrDefault(table)?.GetValueOrDefault(key);
-            if (zh != null) return StripBBCode(zh);
+            if (_zhs.TryGetValue(table, out var zTable) && zTable.TryGetValue(key, out var zh))
+                return zh;
         }
-        var en = _eng.GetValueOrDefault(table)?.GetValueOrDefault(key) ?? key;
-        return StripBBCode(en);
+        if (_eng.TryGetValue(table, out var eTable) && eTable.TryGetValue(key, out var en))
+            return en;
+        return StripBBCode(key);
     }
 
     // Convenience helpers using ModelId
@@ -203,7 +217,7 @@ internal class LocLookup
 /// through map navigation, combat, events, rest sites, shops, and act transitions.
 /// Drives the engine forward until it hits a "decision point" requiring external input.
 /// </summary>
-public class RunSimulator
+public partial class RunSimulator
 {
     private static int? _expectedSaveSchemaVersion;
     private static bool _expectedSaveSchemaVersionReady;
@@ -220,8 +234,12 @@ public class RunSimulator
     private Task? _pendingEventOptionTask;
     private Task? _pendingShopPurchaseTask;
     private Task? _pendingTreasureTask;
+    private Task? _pendingRestSiteTask;
     private bool _treasureProcessed;
     private bool _combatTurnTimedOut;
+    private bool _combatEventsRegistered;
+    private bool _fastMode;
+    private static volatile bool _suppressLogs;
     private bool IsBlitzMode => _runState?.GameMode == GameMode.Blitz;
     // Pending rewards for card selection (populated after combat, before proceeding)
     private List<Reward>? _pendingRewards;
@@ -233,14 +251,44 @@ public class RunSimulator
     // Pending bundle selection (Scroll Boxes: pick 1 of N packs)
     private IReadOnlyList<IReadOnlyList<CardModel>>? _pendingBundles;
     private TaskCompletionSource<IEnumerable<CardModel>>? _pendingBundleTcs;
+    // In-memory pre-room entry snapshot (zero JSON serialization unless save_state is called).
+    // Enables exact replay of Shop / RestSite / Event / Neow offerings on load_state without
+    // double-triggering AfterRoomEntered hooks.
+    private object? _preRoomEntrySave;
+    private string? _preRoomEntryMode;
+    private int _preRoomEntryCol = -1;
+    private int _preRoomEntryRow = -1;
+    private int _roomActionsTaken;
+    private int? _lastEventOptionIndex;
 
-    public Dictionary<string, object?> StartRun(string character, int ascension = 0, string? seed = null, string lang = "en", string gameMode = "Standard")
+    private void EnsureCombatEventsRegistered()
+    {
+        if (_combatEventsRegistered) return;
+        CombatManager.Instance.TurnStarted += state => { DetachUnsafeMonsterVfxHandlers(state); _turnStarted.Set(); };
+        CombatManager.Instance.CombatEnded += _ => _combatEnded.Set();
+        _combatEventsRegistered = true;
+    }
+
+    private static void SetEngineLogLevel(bool quiet)
+    {
+        var level = quiet
+            ? MegaCrit.Sts2.Core.Logging.LogLevel.Error
+            : MegaCrit.Sts2.Core.Logging.LogLevel.Info;
+        MegaCrit.Sts2.Core.Logging.Logger.GlobalLogLevel = level;
+        foreach (var key in MegaCrit.Sts2.Core.Logging.Logger.logLevelTypeMap.Keys.ToList())
+            MegaCrit.Sts2.Core.Logging.Logger.logLevelTypeMap[key] = level;
+    }
+
+    public Dictionary<string, object?> StartRun(string character, int ascension = 0, string? seed = null, string lang = "en", string gameMode = "Standard", bool fastMode = false, string? act1 = null)
     {
         try
         {
+            CleanUp();
+            _fastMode = fastMode;
+            _suppressLogs = fastMode;
             _loc.Lang = lang;
             EnsureModelDbInitialized();
-
+            SetEngineLogLevel(fastMode);
             var player = CreatePlayer(character);
             if (player == null)
                 return Error($"Unknown character: {character}");
@@ -261,11 +309,30 @@ public class RunSimulator
 
             var clampedAscension = AscensionManager.ClampToMode(mode, ascension);
             var seedStr = seed ?? "headless_" + DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            Log($"Creating RunState with mode={mode} asc={clampedAscension} seed={seedStr}");
+            var actSelectionRng = new Rng(StringHelper.GetDeterministicHashCode(seedStr), "act_selection");
+            var acts = ActModel.GetRandomList(actSelectionRng, UnlockState.all, isMultiplayer: false).ToList();
+            if (!string.IsNullOrWhiteSpace(act1))
+            {
+                switch (act1.Trim().ToLowerInvariant())
+                {
+                    case "overgrowth":
+                        acts[0] = ModelDb.Act<Overgrowth>();
+                        break;
+                    case "underdocks":
+                        acts[0] = ModelDb.Act<Underdocks>();
+                        break;
+                    case "random":
+                        break;
+                    default:
+                        return Error($"Unknown act1: {act1}. Expected 'overgrowth', 'underdocks', or 'random'.");
+                }
+            }
+            Log($"Creating RunState with mode={mode} asc={clampedAscension} seed={seedStr} act1={acts[0].Id.Entry}");
 
             // Use CreateForTest which properly handles mutable copies internally
             _runState = RunState.CreateForTest(
                 players: new[] { player },
+                acts: acts,
                 gameMode: mode,
                 ascensionLevel: clampedAscension,
                 seed: seedStr
@@ -291,14 +358,14 @@ public class RunSimulator
             RunManager.Instance.Launch();
             Log("Run launched");
 
-            // Register event handlers for combat turn transitions
-            CombatManager.Instance.TurnStarted += state => { DetachUnsafeMonsterVfxHandlers(state); _turnStarted.Set(); };
-            CombatManager.Instance.CombatEnded += _ => _combatEnded.Set();
+            // Register event handlers for combat turn transitions (once per simulator lifetime)
+            EnsureCombatEventsRegistered();
 
             // Finalize starting relics
             RunManager.Instance.FinalizeStartingRelics().GetAwaiter().GetResult();
             Log("Starting relics finalized");
 
+            CapturePreRoomEntry("act0");
             // Enter first act (generates map)
             RunManager.Instance.EnterAct(0, doTransition: false).GetAwaiter().GetResult();
             Log("Entered Act 0");
@@ -521,10 +588,12 @@ public class RunSimulator
     {
         try
         {
+            CleanUp();
+            _fastMode = false;
+            _suppressLogs = false;
             _loc.Lang = lang;
             EnsureModelDbInitialized();
-
-            Log("Loading save file...");
+            SetEngineLogLevel(false);
 
             if (!ValidateSaveSchemaVersion(saveJson, out var schemaError))
                 return Error($"Save schema mismatch: {schemaError}");
@@ -550,8 +619,7 @@ public class RunSimulator
             RunManager.Instance.SetUpSavedSingleplayer(_runState, save).GetAwaiter().GetResult();
             LocalContext.NetId = netService.NetId;
 
-            CombatManager.Instance.TurnStarted += state => { DetachUnsafeMonsterVfxHandlers(state); _turnStarted.Set(); };
-            CombatManager.Instance.CombatEnded += _ => _combatEnded.Set();
+            EnsureCombatEventsRegistered();
             RunManager.Instance.CardSelectorStack.UseSelector(_runState.Players[0], _cardSelector);
             LocPatches._bundleSimRef = this;
 
@@ -888,6 +956,422 @@ public class RunSimulator
             return ErrorWithTrace("SaveCheckpoint failed", ex);
         }
     }
+
+    private void ClearPreRoomEntry()
+    {
+        _preRoomEntrySave = null;
+        _preRoomEntryMode = null;
+        _preRoomEntryCol = -1;
+        _preRoomEntryRow = -1;
+    }
+
+    private void CapturePreRoomEntry(string mode, int col = -1, int row = -1)
+    {
+        try
+        {
+            if (_runState == null) return;
+            var snap = RunManager.Instance.ToSave(null);
+            if (mode == "act0" && snap.Acts != null && snap.Acts.Count > 0 && _runState.Map is NullActMap)
+            {
+                snap.Acts[0].SavedMap = null;
+            }
+            _preRoomEntrySave = snap;
+            _preRoomEntryMode = mode;
+            _preRoomEntryCol = col;
+            _preRoomEntryRow = row;
+            _roomActionsTaken = 0;
+            _lastEventOptionIndex = null;
+        }
+        catch (Exception ex)
+        {
+            Log($"CapturePreRoomEntry({mode}) failed: {ex.Message}");
+            ClearPreRoomEntry();
+        }
+    }
+
+    private static void SetBackingField(object target, string propName, object? value)
+    {
+        var type = target.GetType();
+        var prop = type.GetProperty(propName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        if (prop != null && prop.CanWrite)
+        {
+            prop.SetValue(target, value);
+            return;
+        }
+        var field = type.GetField($"<{propName}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (field != null)
+        {
+            field.SetValue(target, value);
+        }
+    }
+
+    private static string EncodeCardListPacket(List<SerializableCard> cards)
+    {
+        var pw = new PacketWriter { WarnOnGrow = false };
+        pw.WriteList(cards);
+        return Convert.ToBase64String(pw.Buffer, 0, pw.BytePosition);
+    }
+
+    private static List<SerializableCard> DecodeCardListPacket(string b64)
+    {
+        var bytes = Convert.FromBase64String(b64);
+        var pr = new PacketReader();
+        pr.Reset(bytes);
+        return pr.ReadList<SerializableCard>();
+    }
+
+    private void ApplyReseedRng(string reseedStr)
+    {
+        if (_runState == null) return;
+        var freshRunRng = new RunRngSet(reseedStr);
+        SetBackingField(_runState.Rng, "Seed", freshRunRng.Seed);
+        SetBackingField(_runState.Rng, "StringSeed", freshRunRng.StringSeed);
+        foreach (RunRngType rngType in Enum.GetValues<RunRngType>())
+        {
+            _runState.Rng.GetRng(rngType).LoadFromSerializable(freshRunRng.GetRng(rngType).ToSerializable());
+        }
+
+        for (int i = 0; i < _runState.Players.Count; i++)
+        {
+            var p = _runState.Players[i];
+            var freshPlayerRng = new PlayerRngSet(freshRunRng.Seed + (ulong)i);
+            SetBackingField(p.PlayerRng, "Seed", freshPlayerRng.Seed);
+            foreach (PlayerRngType pRngType in Enum.GetValues<PlayerRngType>())
+            {
+                p.PlayerRng.GetRng(pRngType).LoadFromSerializable(freshPlayerRng.GetRng(pRngType).ToSerializable());
+            }
+        }
+        Log($"ApplyReseedRng: seed='{reseedStr}' hash={freshRunRng.Seed}");
+    }
+
+    /// <summary>
+    /// Serialize current run state in memory (zero disk I/O) for fast counterfactual branching.
+    /// Supports post-combat card_reward, rest_site, shop (Blitz/Standard), event_choice (incl. Ancients),
+    /// Neow 3-of-10 card_select, and map states.
+    /// </summary>
+    public Dictionary<string, object?> SaveState()
+    {
+        try
+        {
+            if (_runState == null)
+                return Error("No active run to save");
+            if (_cardSelector.HasPendingReward)
+                return Error("Cannot save_state while an event card reward coroutine is active");
+            if (CombatManager.Instance.IsInProgress && _pendingCardReward == null)
+                return Error("Cannot save_state mid-combat");
+
+            var currentRoom = _runState.CurrentRoom;
+            var envelope = new Dictionary<string, object?>
+            {
+                ["v"] = 1,
+                ["fast_mode"] = _fastMode,
+                ["lang"] = _loc.Lang,
+            };
+
+            string snapshotKind;
+            if (_pendingCardReward != null)
+            {
+                snapshotKind = "card_reward";
+                var serializableRun = RunManager.Instance.ToSave(null);
+                envelope["run_save"] = SaveManager.ToJson(serializableRun);
+                var rewardCards = _pendingCardReward.Cards.Select(c => c.ToSerializable()).ToList();
+                envelope["pending_cards_b64"] = EncodeCardListPacket(rewardCards);
+                envelope["can_skip"] = _pendingCardReward.CanSkip;
+                envelope["gold_before_combat"] = _goldBeforeCombat;
+                if (currentRoom is CombatRoom cr)
+                {
+                    envelope["encounter_id"] = cr.Encounter?.Id.ToString();
+                }
+            }
+            else if (_preRoomEntrySave is SerializableRun preSave &&
+                     (currentRoom is MerchantRoom || currentRoom is RestSiteRoom || currentRoom is EventRoom) &&
+                     (_roomActionsTaken == 0 ||
+                      (currentRoom is EventRoom && _cardSelector.HasPending && _lastEventOptionIndex.HasValue && _roomActionsTaken == 1)))
+            {
+                snapshotKind = "pre_entry";
+                envelope["run_save"] = SaveManager.ToJson(preSave);
+                envelope["pre_entry_mode"] = _preRoomEntryMode ?? "coord";
+                if (_preRoomEntryCol >= 0 && _preRoomEntryRow >= 0)
+                {
+                    envelope["pre_entry_col"] = _preRoomEntryCol;
+                    envelope["pre_entry_row"] = _preRoomEntryRow;
+                }
+                if (currentRoom is EventRoom && _cardSelector.HasPending && _lastEventOptionIndex.HasValue)
+                {
+                    envelope["auto_event_option_index"] = _lastEventOptionIndex.Value;
+                }
+            }
+            else if (currentRoom is MapRoom || currentRoom == null)
+            {
+                snapshotKind = "map";
+                var serializableRun = RunManager.Instance.ToSave(currentRoom);
+                envelope["run_save"] = SaveManager.ToJson(serializableRun);
+            }
+            else
+            {
+                snapshotKind = "room_direct";
+                var serializableRun = RunManager.Instance.ToSave(null);
+                envelope["run_save"] = SaveManager.ToJson(serializableRun);
+                envelope["room_type"] = currentRoom.RoomType.ToString();
+                if (currentRoom is EventRoom er)
+                {
+                    envelope["event_id"] = er.CanonicalEvent.Id.ToString();
+                    envelope["event_is_pre_finished"] = er.IsPreFinished;
+                }
+            }
+
+            envelope["snapshot_kind"] = snapshotKind;
+            var stateJson = System.Text.Json.JsonSerializer.Serialize(envelope);
+            return new Dictionary<string, object?>
+            {
+                ["type"] = "save_state_result",
+                ["ok"] = true,
+                ["snapshot_kind"] = snapshotKind,
+                ["state_json"] = stateJson,
+            };
+        }
+        catch (Exception ex)
+        {
+            return ErrorWithTrace("SaveState failed", ex);
+        }
+    }
+
+    /// <summary>
+    /// Restore run state from in-memory save_state JSON (zero disk I/O), optionally re-seeding
+    /// both RunRngSet and PlayerRngSet after reconstructing the current decision point's offerings.
+    /// </summary>
+    public Dictionary<string, object?> LoadState(string stateJson, string? reseedRng = null, string? lang = null)
+    {
+        try
+        {
+            string runSaveJson = stateJson;
+            string snapshotKind = "map";
+            bool savedFastMode = _fastMode;
+            string effectiveLang = lang ?? _loc.Lang;
+            string? pendingCardsB64 = null;
+            int savedGoldBeforeCombat = 0;
+            string? encounterId = null;
+            string? preEntryMode = null;
+            int? preEntryCol = null;
+            int? preEntryRow = null;
+            int? autoEventOptionIndex = null;
+            string? directRoomType = null;
+            string? directEventId = null;
+            bool directEventPreFinished = false;
+
+            using (var doc = System.Text.Json.JsonDocument.Parse(stateJson))
+            {
+                var root = doc.RootElement;
+                if (root.TryGetProperty("run_save", out var rsEl) && rsEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    runSaveJson = rsEl.GetString() ?? "";
+                    if (root.TryGetProperty("snapshot_kind", out var skEl) && skEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                        snapshotKind = skEl.GetString() ?? "map";
+                    if (root.TryGetProperty("fast_mode", out var fmEl))
+                        savedFastMode = fmEl.ValueKind == System.Text.Json.JsonValueKind.True;
+                    if (lang == null && root.TryGetProperty("lang", out var lgEl) && lgEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                        effectiveLang = lgEl.GetString() ?? "en";
+                    if (root.TryGetProperty("pending_cards_b64", out var pcEl) && pcEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                        pendingCardsB64 = pcEl.GetString();
+                    if (root.TryGetProperty("gold_before_combat", out var gbcEl) && gbcEl.ValueKind == System.Text.Json.JsonValueKind.Number)
+                        savedGoldBeforeCombat = gbcEl.GetInt32();
+                    if (root.TryGetProperty("encounter_id", out var encEl) && encEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                        encounterId = encEl.GetString();
+                    if (root.TryGetProperty("pre_entry_mode", out var pmEl) && pmEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                        preEntryMode = pmEl.GetString();
+                    if (root.TryGetProperty("pre_entry_col", out var pcolEl) && pcolEl.ValueKind == System.Text.Json.JsonValueKind.Number)
+                        preEntryCol = pcolEl.GetInt32();
+                    if (root.TryGetProperty("pre_entry_row", out var prowEl) && prowEl.ValueKind == System.Text.Json.JsonValueKind.Number)
+                        preEntryRow = prowEl.GetInt32();
+                    if (root.TryGetProperty("auto_event_option_index", out var aeoEl) && aeoEl.ValueKind == System.Text.Json.JsonValueKind.Number)
+                        autoEventOptionIndex = aeoEl.GetInt32();
+                    if (root.TryGetProperty("room_type", out var rtEl) && rtEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                        directRoomType = rtEl.GetString();
+                    if (root.TryGetProperty("event_id", out var evEl) && evEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                        directEventId = evEl.GetString();
+                    if (root.TryGetProperty("event_is_pre_finished", out var epfEl))
+                        directEventPreFinished = epfEl.ValueKind == System.Text.Json.JsonValueKind.True;
+                }
+            }
+
+            CleanUp();
+            _fastMode = savedFastMode;
+            _suppressLogs = savedFastMode;
+            _loc.Lang = effectiveLang;
+            EnsureModelDbInitialized();
+            SetEngineLogLevel(savedFastMode);
+
+            var readResult = SaveManager.FromJson<SerializableRun>(runSaveJson);
+            if (!readResult.Success || readResult.SaveData == null)
+                return Error($"LoadState failed to parse save: {readResult.Status} {readResult.ErrorMessage}");
+
+            var save = readResult.SaveData;
+            _runState = RunState.FromSerializable(save);
+            if (_runState == null)
+                return Error("LoadState failed to create RunState");
+
+            _combatTurnTimedOut = false;
+            _pendingEventOptionTask = null;
+            _pendingShopPurchaseTask = null;
+            _pendingTreasureTask = null;
+            _pendingRestSiteTask = null;
+            ResetRoomTracking(_runState.Players[0]);
+
+            RunManager.Instance.SetUpSavedSingleplayer(_runState, save).GetAwaiter().GetResult();
+            SetBackingField(RunManager.Instance, "ShouldSave", false);
+            RunManager.Instance.CombatStateSynchronizer.IsDisabled = true;
+            LocalContext.NetId = RunManager.Instance.NetService.NetId;
+
+            EnsureCombatEventsRegistered();
+            RunManager.Instance.CardSelectorStack.UseSelector(_runState.Players[0], _cardSelector);
+            LocPatches._bundleSimRef = this;
+
+            RunManager.Instance.Launch();
+            var player = _runState.Players[0];
+
+            if (snapshotKind == "pre_entry")
+            {
+                if (preEntryMode == "act0")
+                {
+                    CapturePreRoomEntry("act0");
+                    RunManager.Instance.EnterAct(0, doTransition: false).GetAwaiter().GetResult();
+                    _syncCtx.Pump();
+                    WaitForActionExecutor();
+                }
+                else if (preEntryMode == "next_act")
+                {
+                    RunManager.Instance.GenerateMap().GetAwaiter().GetResult();
+                    _syncCtx.Pump();
+                    _runState.ActFloor = _runState.VisitedMapCoords.Count;
+                    CapturePreRoomEntry("next_act");
+                    RunManager.Instance.EnterNextAct().GetAwaiter().GetResult();
+                    _syncCtx.Pump();
+                    WaitForActionExecutor();
+                }
+                else if (preEntryMode == "coord" && preEntryCol.HasValue && preEntryRow.HasValue)
+                {
+                    RunManager.Instance.GenerateMap().GetAwaiter().GetResult();
+                    _syncCtx.Pump();
+                    _runState.ActFloor = _runState.VisitedMapCoords.Count;
+                    var coord = new MapCoord((byte)preEntryCol.Value, (byte)preEntryRow.Value);
+                    CapturePreRoomEntry("coord", preEntryCol.Value, preEntryRow.Value);
+                    RunManager.Instance.EnterMapCoord(coord).GetAwaiter().GetResult();
+                    _syncCtx.Pump();
+                    WaitForActionExecutor();
+                }
+                else
+                {
+                    RunManager.Instance.GenerateMap().GetAwaiter().GetResult();
+                    _syncCtx.Pump();
+                    _runState.ActFloor = _runState.VisitedMapCoords.Count;
+                }
+
+                if (autoEventOptionIndex.HasValue && _runState.CurrentRoom is EventRoom)
+                {
+                    // Replay the event option (e.g., Neow Blitz draft click) with original RNG so
+                    // the exact same 10-card draft opens before applying reseed_rng.
+                    DoChooseOption(player, new Dictionary<string, object?> { ["option_index"] = autoEventOptionIndex.Value });
+                }
+            }
+            else if (snapshotKind == "card_reward")
+            {
+                RunManager.Instance.GenerateMap().GetAwaiter().GetResult();
+                _syncCtx.Pump();
+                _runState.ActFloor = _runState.VisitedMapCoords.Count;
+
+                EncounterModel encModel;
+                if (!string.IsNullOrEmpty(encounterId))
+                {
+                    encModel = SaveUtil.EncounterOrDeprecated(ModelId.Deserialize(encounterId)).ToMutable();
+                }
+                else
+                {
+                    encModel = _runState.Act.AllRegularEncounters.First().ToMutable();
+                }
+                var combatRoom = new CombatRoom(encModel, _runState);
+                combatRoom.MarkPreFinished();
+                _runState.PushRoom(combatRoom);
+
+                if (!string.IsNullOrEmpty(pendingCardsB64))
+                {
+                    var serializableCards = DecodeCardListPacket(pendingCardsB64);
+                    var cardModels = serializableCards.Select(sc => _runState.LoadCard(sc, player)).ToList();
+                    var rerollOpts = new CardCreationOptions(
+                        Array.Empty<CardPoolModel>(),
+                        CardCreationSource.Encounter,
+                        CardRarityOddsType.Uniform);
+                    _pendingCardReward = new CardReward(cardModels, CardCreationSource.Encounter, player, rerollOpts);
+                    _pendingRewards = new List<Reward> { _pendingCardReward };
+                    _rewardsProcessed = false;
+                    _goldBeforeCombat = savedGoldBeforeCombat;
+                }
+            }
+            else if (snapshotKind == "room_direct")
+            {
+                RunManager.Instance.GenerateMap().GetAwaiter().GetResult();
+                _syncCtx.Pump();
+                _runState.ActFloor = _runState.VisitedMapCoords.Count;
+                int savedHp = save.Players[0].CurrentHp;
+                int savedMaxHp = save.Players[0].MaxHp;
+                int savedGold = save.Players[0].Gold;
+
+                AbstractRoom? directRoom = directRoomType switch
+                {
+                    "Shop" => new MerchantRoom(),
+                    "RestSite" => new RestSiteRoom(),
+                    "Event" when !string.IsNullOrEmpty(directEventId) => CreateRestoredEventRoom(directEventId, directEventPreFinished),
+                    _ => new MapRoom(),
+                };
+                if (directRoom != null)
+                {
+                    RunManager.Instance.EnterRoom(directRoom).GetAwaiter().GetResult();
+                    _syncCtx.Pump();
+                    WaitForActionExecutor();
+                }
+                // Restore exact post-entry HP/Gold so AfterRoomEntered relics do not double-trigger.
+                if (player.Creature != null)
+                {
+                    SetField(player.Creature, "_maxHp", savedMaxHp);
+                    SetField(player.Creature, "_currentHp", savedHp);
+                }
+                player.Gold = savedGold;
+            }
+            else
+            {
+                RunManager.Instance.GenerateMap().GetAwaiter().GetResult();
+                _syncCtx.Pump();
+                _runState.ActFloor = _runState.VisitedMapCoords.Count;
+                if (IsInitialNeowSave(runSaveJson) && _runState.Map?.StartingMapPoint != null)
+                {
+                    RunManager.Instance.EnterMapCoord(_runState.Map.StartingMapPoint.coord).GetAwaiter().GetResult();
+                    _syncCtx.Pump();
+                }
+                else if (_runState.CurrentRoom == null)
+                {
+                    _runState.PushRoom(new MapRoom());
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(reseedRng))
+            {
+                ApplyReseedRng(reseedRng.Trim());
+            }
+
+            return DetectDecisionPoint();
+        }
+        catch (Exception ex)
+        {
+            return ErrorWithTrace("LoadState failed", ex);
+        }
+    }
+
+    private static EventRoom CreateRestoredEventRoom(string eventId, bool isPreFinished)
+    {
+        var evModel = SaveUtil.EventOrDeprecated(ModelId.Deserialize(eventId));
+        var room = new EventRoom(evModel);
+        if (isPreFinished) room.MarkPreFinished();
+        return room;
+    }
     public Dictionary<string, object?> ExecuteAction(string action, Dictionary<string, object?>? args)
     {
         try
@@ -925,14 +1409,19 @@ public class RunSimulator
                 case "skip_card_reward":
                     return DoSkipCardReward(player);
                 case "buy_card":
+                    _roomActionsTaken++;
                     return DoBuyCard(player, args);
                 case "buy_relic":
+                    _roomActionsTaken++;
                     return DoBuyRelic(player, args);
                 case "buy_potion":
+                    _roomActionsTaken++;
                     return DoBuyPotion(player, args);
                 case "remove_card":
+                    _roomActionsTaken++;
                     return DoRemoveCard(player);
                 case "buy_blitz_entry":
+                    _roomActionsTaken++;
                     return DoBuyBlitzEntry(player, args);
                 case "select_bundle":
                     return DoSelectBundle(player, args);
@@ -978,6 +1467,7 @@ public class RunSimulator
         WaitForActionExecutor();
         _syncCtx.Pump();
 
+        CapturePreRoomEntry("coord", col, row);
         // Call EnterMapCoord directly (same as what MoveToMapCoordAction does in TestMode)
         // This avoids the action executor which can swallow errors silently.
         RunManager.Instance.EnterMapCoord(coord).GetAwaiter().GetResult();
@@ -1092,9 +1582,18 @@ public class RunSimulator
             {
                 if (!CombatManager.Instance.IsInProgress || player.Creature.IsDead)
                     return DetectDecisionPoint();
-                // Brief wait for ThreadPool if sync context didn't catch it
-                Thread.Sleep(100);
-                _syncCtx.Pump();
+                // Brief adaptive wait for ThreadPool if sync context didn't catch it
+                var preStart = Environment.TickCount64;
+                var preDeadline = preStart + 100;
+                var preSpinner = new SpinWait();
+                while (!IsPlayPhase() && CombatManager.Instance.IsInProgress && !player.Creature.IsDead && !HasPendingSelection)
+                {
+                    _syncCtx.Pump();
+                    if (IsPlayPhase() || !CombatManager.Instance.IsInProgress || player.Creature.IsDead || HasPendingSelection)
+                        break;
+                    if (Environment.TickCount64 >= preDeadline) break;
+                    AdaptiveWaitStep(ref preSpinner, preStart);
+                }
                 if (!IsPlayPhase())
                 {
                     if (!CombatManager.Instance.IsInProgress || player.Creature.IsDead || HasPendingSelection)
@@ -1119,7 +1618,9 @@ public class RunSimulator
         try
         {
             PlayerCmd.EndTurn(player, canBackOut: false);
-            var deadline = Environment.TickCount64 + 5000;
+            var startTick = Environment.TickCount64;
+            var deadline = startTick + 15000;
+            var spinner = new SpinWait();
             while (true)
             {
                 _syncCtx.Pump();
@@ -1127,7 +1628,7 @@ public class RunSimulator
                     break;
                 if (_turnStarted.IsSet && IsPlayPhase()) break;
                 if (Environment.TickCount64 >= deadline) break;
-                Thread.Sleep(5);
+                AdaptiveWaitStep(ref spinner, startTick);
             }
         }
         finally
@@ -1157,7 +1658,7 @@ public class RunSimulator
             var idx = Convert.ToInt32(args["card_index"]);
             Log($"Resolving event card reward: index {idx}");
             _cardSelector.ResolveReward(idx);
-            Thread.Sleep(50);
+            WaitForRewardConsumed();
             _syncCtx.Pump();
             WaitForActionExecutor();
             return DetectDecisionPoint();
@@ -1198,7 +1699,7 @@ public class RunSimulator
         {
             Log("Skipping event card reward");
             _cardSelector.SkipReward();
-            Thread.Sleep(50);
+            WaitForRewardConsumed();
             _syncCtx.Pump();
             WaitForActionExecutor();
             return DetectDecisionPoint();
@@ -1266,16 +1767,20 @@ public class RunSimulator
             // pending selection appears so the caller can resolve it; the background task
             // continues once the selector's TCS is fed by select_cards.
             var task = Task.Run(() => RunManager.Instance.MerchantSynchronizer!.PurchaseLocalEntry(entry));
-            for (int i = 0; i < 100; i++)
+            var startTick = Environment.TickCount64;
+            var deadline = startTick + 2000;
+            var spinner = new SpinWait();
+            while (!task.IsCompleted && Environment.TickCount64 < deadline)
             {
                 _syncCtx.Pump();
                 if (_cardSelector.HasPending || _cardSelector.HasPendingReward) break;
                 if (_pendingBundles != null) break;
                 if (task.IsCompleted) break;
-                Thread.Sleep(10);
+                AdaptiveWaitStep(ref spinner, startTick);
             }
             if (_cardSelector.HasPending || _cardSelector.HasPendingReward || _pendingBundles != null)
             {
+                _pendingShopPurchaseTask = task;
                 Log($"Buy relic {entry.Model.GetType().Name}: yielded for pending selection");
                 return DetectDecisionPoint();
             }
@@ -1334,15 +1839,19 @@ public class RunSimulator
         {
             // Run on background thread so card selection can pause (same pattern as event options)
             var task = Task.Run(() => RunManager.Instance.MerchantSynchronizer!.PurchaseLocalEntry(removal));
-            for (int i = 0; i < 100; i++)
+            var startTick = Environment.TickCount64;
+            var deadline = startTick + 2000;
+            var spinner = new SpinWait();
+            while (!task.IsCompleted && Environment.TickCount64 < deadline)
             {
                 _syncCtx.Pump();
                 if (_cardSelector.HasPending) break;
                 if (task.IsCompleted) break;
-                Thread.Sleep(10);
+                AdaptiveWaitStep(ref spinner, startTick);
             }
             if (_cardSelector.HasPending)
             {
+                _pendingShopPurchaseTask = task;
                 WaitForActionExecutor();
                 return DetectDecisionPoint();
             }
@@ -1427,22 +1936,23 @@ public class RunSimulator
         _syncCtx.Pump();
         WaitForActionExecutor();
 
-        // Extra wait for rest-site SMITH: the background ChooseLocalOption task
-        // needs time to complete the upgrade after card selection resolves.
+        // Wait for rest-site SMITH background task to finish applying the upgrade
         if (_runState?.CurrentRoom is RestSiteRoom)
         {
-            Thread.Sleep(200);
+            WaitForRestSiteTask();
             _syncCtx.Pump();
             WaitForActionExecutor();
+            if (HasPendingSelection)
+                return DetectDecisionPoint();
             // Advance after SMITH completes (same pattern as HEAL)
             Log("Card selection in rest site (SMITH), advancing");
             return AdvanceAfterRoom();
         }
 
-        // Extra wait for shop card removal when not driven by _pendingShopPurchaseTask
+        // Shop card removal / relic pickup is tracked via _pendingShopPurchaseTask
+        // and awaited cleanly in DetectDecisionPoint() -> WaitForShopPurchase().
         if (_runState?.CurrentRoom is MerchantRoom && _pendingShopPurchaseTask == null)
         {
-            Thread.Sleep(200);
             _syncCtx.Pump();
             WaitForActionExecutor();
             Log("Card selection in shop (card removal), refreshing shop state");
@@ -1576,15 +2086,19 @@ public class RunSimulator
             {
                 // Run on background thread so Smith card selection can pause
                 var task = Task.Run(() => RunManager.Instance.RestSiteSynchronizer.ChooseLocalOption(optionIndex));
-                for (int i = 0; i < 100; i++)
+                var startTick = Environment.TickCount64;
+                var deadline = startTick + 2000;
+                var spinner = new SpinWait();
+                while (!task.IsCompleted && Environment.TickCount64 < deadline)
                 {
                     _syncCtx.Pump();
                     if (_cardSelector.HasPending) break;
                     if (task.IsCompleted) break;
-                    Thread.Sleep(10);
+                    AdaptiveWaitStep(ref spinner, startTick);
                 }
                 if (_cardSelector.HasPending)
                 {
+                    _pendingRestSiteTask = task;
                     WaitForActionExecutor();
                     return DetectDecisionPoint();
                 }
@@ -1601,12 +2115,8 @@ public class RunSimulator
             if (!_cardSelector.HasPending)
             {
                 Log("Rest site: option chosen (non-Smith), waiting for action then advancing");
-                // Give the action time to complete (heal HP, dig for relic, etc.)
                 WaitForActionExecutor();
                 _syncCtx.Pump();
-                Thread.Sleep(200);
-                _syncCtx.Pump();
-                WaitForActionExecutor();
                 return AdvanceAfterRoom();
             }
         }
@@ -1628,6 +2138,8 @@ public class RunSimulator
                 {
                     // DetectDecisionPoint waits for completion or the next external prompt.
                     // The task remains tracked across select_cards / rewards / bundles.
+                    _roomActionsTaken++;
+                    _lastEventOptionIndex = optionIndex;
                     _pendingEventOptionTask = Task.Run(() => options[optionIndex].Chosen());
                 }
 
@@ -1721,6 +2233,7 @@ public class RunSimulator
                     return GameOverState(true);
                 }
                 ResetRoomTracking(player);
+                CapturePreRoomEntry("next_act");
                 RunManager.Instance.EnterNextAct().GetAwaiter().GetResult();
                 WaitForActionExecutor();
                 HealBetweenActs();
@@ -1829,6 +2342,7 @@ public class RunSimulator
                 ["cards"] = cards,
                 ["can_skip"] = true,
                 ["from_event"] = true,
+                ["in_combat"] = CombatManager.Instance.IsInProgress,
                 ["player"] = PlayerSummary(_runState!.Players[0]),
             };
         }
@@ -1864,7 +2378,7 @@ public class RunSimulator
                 return scard;
             }).ToList();
 
-            return new Dictionary<string, object?>
+            var csDict = new Dictionary<string, object?>
             {
                 ["type"] = "decision",
                 ["decision"] = "card_select",
@@ -1872,8 +2386,13 @@ public class RunSimulator
                 ["cards"] = opts,
                 ["min_select"] = _cardSelector.PendingMinSelect,
                 ["max_select"] = _cardSelector.PendingMaxSelect,
+                ["select_mode"] = _cardSelector.PendingSelectMode ?? "",
+                ["in_combat"] = CombatManager.Instance.IsInProgress,
                 ["player"] = PlayerSummary(player),
             };
+            if (!string.IsNullOrEmpty(_cardSelector.PendingPrompt))
+                csDict["prompt"] = _cardSelector.PendingPrompt;
+            return csDict;
         }
 
         // Check if there's a pending card reward
@@ -1918,13 +2437,16 @@ public class RunSimulator
             {
                 return DetectPostCombatState(player, combatRoom);
             }
-            // Fallback: brief wait
-            for (int i = 0; i < 20; i++)
+            // Fallback: brief adaptive wait
+            var combatStart = Environment.TickCount64;
+            var combatDeadline = combatStart + 200;
+            var combatSpinner = new SpinWait();
+            while (Environment.TickCount64 < combatDeadline)
             {
                 _syncCtx.Pump();
-                Thread.Sleep(5);
                 if (IsPlayPhase()) return CombatPlayState(player);
                 if (!CombatManager.Instance.IsInProgress) return DetectPostCombatState(player, combatRoom);
+                AdaptiveWaitStep(ref combatSpinner, combatStart);
             }
             return CombatPlayState(player);
         }
@@ -2056,6 +2578,7 @@ public class RunSimulator
             ["choices"] = choices,
             ["player"] = PlayerSummary(_runState!.Players[0]),
             ["act"] = _runState.CurrentActIndex + 1,
+            ["act_id"] = _runState.Act?.Id.Entry ?? "OVERGROWTH",
             ["act_name"] = _loc.Act(_runState.Act?.Id.Entry ?? "OVERGROWTH"),
             ["floor"] = _runState.ActFloor,
         };
@@ -2083,22 +2606,28 @@ public class RunSimulator
             // resets PreviewValue to BaseValue, and only damage/block/calculated vars override it,
             // so reading PreviewValue uniformly is safe. Issues #65 #69 #70 #71 #74 #75.
             var stats = new Dictionary<string, object?>();
-            try
+            bool hasCalculatedDamage = false;
+            if (c.DynamicVars.Count > 0)
             {
-                c.DynamicVars.ClearPreview();
-                c.UpdateDynamicVarPreview(
-                    MegaCrit.Sts2.Core.Entities.Cards.CardPreviewMode.Normal,
-                    c.CurrentTarget, c.DynamicVars);
-                foreach (var dv in c.DynamicVars.Values)
+                try
                 {
-                    stats[dv.Name.ToLowerInvariant()] = (int)dv.PreviewValue;
+                    c.DynamicVars.ClearPreview();
+                    c.UpdateDynamicVarPreview(
+                        MegaCrit.Sts2.Core.Entities.Cards.CardPreviewMode.Normal,
+                        c.CurrentTarget, c.DynamicVars);
+                    foreach (var dv in c.DynamicVars.Values)
+                    {
+                        if (dv.Name.Equals("CalculatedDamage", StringComparison.OrdinalIgnoreCase))
+                            hasCalculatedDamage = true;
+                        stats[dv.Name.ToLowerInvariant()] = (int)dv.PreviewValue;
+                    }
+                    // Restore the live card to base state. UpdateDynamicVarPreview mutates the
+                    // card's preview (and for self-cost cards like Momentum Strike, leaving it in
+                    // preview state corrupts the subsequent PlayCardAction — card stays in hand).
+                    c.DynamicVars.ClearPreview();
                 }
-                // Restore the live card to base state. UpdateDynamicVarPreview mutates the
-                // card's preview (and for self-cost cards like Momentum Strike, leaving it in
-                // preview state corrupts the subsequent PlayCardAction — card stays in hand).
-                c.DynamicVars.ClearPreview();
+                catch { }
             }
-            catch { }
 
             // Per-target resolved damage for attack cards: the scalar `stats` above use the
             // card's CurrentTarget, but a single value can't capture target-specific modifiers
@@ -2109,33 +2638,59 @@ public class RunSimulator
             if (c.Type == CardType.Attack && aliveEnemiesForTargeting.Count > 0
                 && (c.TargetType == TargetType.AnyEnemy || c.TargetType == TargetType.AllEnemies))
             {
-                damageByTarget = new List<Dictionary<string, object?>>();
+                damageByTarget = new List<Dictionary<string, object?>>(aliveEnemiesForTargeting.Count);
                 for (int ti = 0; ti < aliveEnemiesForTargeting.Count; ti++)
                 {
                     var tgt = aliveEnemiesForTargeting[ti];
                     try
                     {
                         c.DynamicVars.ClearPreview();
-                        c.UpdateDynamicVarPreview(
-                            MegaCrit.Sts2.Core.Entities.Cards.CardPreviewMode.MultiCreatureTargeting,
-                            tgt, c.DynamicVars);
-                        var tstats = new Dictionary<string, object?>();
-                        foreach (var dv in c.DynamicVars.Values)
-                            tstats[dv.Name.ToLowerInvariant()] = (int)dv.PreviewValue;
+                        int? calcDmg = null;
+                        int? baseDmg = null;
+                        int repeat = 1;
+                        if (hasCalculatedDamage)
+                        {
+                            c.UpdateDynamicVarPreview(
+                                MegaCrit.Sts2.Core.Entities.Cards.CardPreviewMode.MultiCreatureTargeting,
+                                tgt, c.DynamicVars);
+                            foreach (var dv in c.DynamicVars.Values)
+                            {
+                                if (dv.Name.Equals("CalculatedDamage", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    int v = (int)dv.PreviewValue;
+                                    if (v > 0) calcDmg = v;
+                                }
+                                else if (dv.Name.Equals("Damage", StringComparison.OrdinalIgnoreCase))
+                                    baseDmg = (int)dv.PreviewValue;
+                                else if (dv.Name.Equals("Repeat", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    int v = (int)dv.PreviewValue;
+                                    if (v > 0) repeat = v;
+                                }
+                            }
+                        }
+                        else if (c.DynamicVars.Count > 0)
+                        {
+                            foreach (var dv in c.DynamicVars.Values)
+                            {
+                                if (dv.Name.Equals("Damage", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    dv.UpdateCardPreview(c, MegaCrit.Sts2.Core.Entities.Cards.CardPreviewMode.MultiCreatureTargeting, tgt, true);
+                                    baseDmg = (int)dv.PreviewValue;
+                                }
+                                else if (dv.Name.Equals("Repeat", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    dv.UpdateCardPreview(c, MegaCrit.Sts2.Core.Entities.Cards.CardPreviewMode.MultiCreatureTargeting, tgt, true);
+                                    int v = (int)dv.PreviewValue;
+                                    if (v > 0) repeat = v;
+                                }
+                            }
+                        }
 
-                        // Per-hit damage = calculateddamage (override cards) or damage.
-                        int? perHit = tstats.TryGetValue("calculateddamage", out var cdv) && cdv is int cdi && cdi > 0
-                            ? cdi
-                            : (tstats.TryGetValue("damage", out var dv2) && dv2 is int di ? di : (int?)null);
-                        // Hit count: explicit `repeat` var if present, else for X-cost attacks
-                        // the hit count is the current X (= available energy), e.g. Whirlwind (#82).
-                        int repeat = tstats.TryGetValue("repeat", out var rv) && rv is int ri && ri > 0 ? ri : 1;
+                        int? perHit = calcDmg ?? baseDmg;
                         if (repeat == 1 && c.EnergyCost?.CostsX == true && pcs != null)
                             repeat = pcs.Energy;
-                        // Dismantle hits twice when the target is Vulnerable (#78). The doubled
-                        // hit count lives in Dismantle.OnPlay, not in any DynamicVar preview or
-                        // the Hook.ModifyAttackHitCount path (which needs an AttackCommand we
-                        // don't have at preview time), so it's special-cased by card entry.
+                        // Dismantle hits twice when the target is Vulnerable (#78).
                         if (repeat == 1 && c.Id.Entry == "DISMANTLE" && tgt.Powers != null
                             && tgt.Powers.Any(p => p?.Id.Entry == "VULNERABLE_POWER"))
                             repeat = 2;
@@ -2186,6 +2741,7 @@ public class RunSimulator
             {
                 cardInfo["enchantment"] = _loc.Bilingual("enchantments", c.Enchantment.Id.Entry + ".title");
                 try { if (c.Enchantment.Amount != 0) cardInfo["enchantment_amount"] = c.Enchantment.Amount; } catch { }
+                try { if (c.Enchantment.Status == MegaCrit.Sts2.Core.Entities.Enchantments.EnchantmentStatus.Disabled) cardInfo["enchantment_disabled"] = true; } catch { }
             }
             if (c.Affliction != null)
             {
@@ -2246,13 +2802,18 @@ public class RunSimulator
                 catch { }
 
                 // Enemy powers
-                var ePowers = e.Powers?.Select(pw => new Dictionary<string, object?>
+                var ePowers = e.Powers?.Select(pw =>
                 {
-                    ["name"] = _loc.Power(pw.Id.Entry),
-                    ["description"] = _loc.Bilingual("powers", pw.Id.Entry + ".description"),
-                    ["amount"] = pw.Amount,
+                    var d = new Dictionary<string, object?>
+                    {
+                        ["name"] = _loc.Power(pw.Id.Entry),
+                        ["amount"] = pw.Amount,
+                    };
+                    try { var da = pw.DisplayAmount; if (da != pw.Amount) d["display_amount"] = da; } catch { }
+                    if (!_fastMode)
+                        d["description"] = _loc.Bilingual("powers", pw.Id.Entry + ".description");
+                    return d;
                 }).ToList();
-
                 return new Dictionary<string, object?>
                 {
                     ["index"] = i,
@@ -2267,11 +2828,18 @@ public class RunSimulator
             }).ToList() ?? new();
 
         // Player powers/buffs
-        var playerPowers = player.Creature?.Powers?.Select(pw => new Dictionary<string, object?>
+        var playerPowers = player.Creature?.Powers?.Select(pw =>
         {
-            ["name"] = _loc.Power(pw.Id.Entry),
-            ["description"] = _loc.Bilingual("powers", pw.Id.Entry + ".description"),
-            ["amount"] = pw.Amount,
+            var d = new Dictionary<string, object?>
+            {
+                ["name"] = _loc.Power(pw.Id.Entry),
+                ["description"] = _loc.Bilingual("powers", pw.Id.Entry + ".description"),
+                ["amount"] = pw.Amount,
+            };
+            try { var da = pw.DisplayAmount; if (da != pw.Amount) d["display_amount"] = da; } catch { }
+            if (pw is MegaCrit.Sts2.Core.Models.Powers.SurroundedPower surrounded)
+                d["facing"] = surrounded.Facing.ToString();
+            return d;
         }).ToList();
 
         var result = new Dictionary<string, object?>
@@ -2284,7 +2852,7 @@ public class RunSimulator
             ["max_energy"] = pcs?.MaxEnergy ?? 0,
             ["hand"] = hand,
             ["enemies"] = enemies,
-            ["player"] = PlayerSummary(player),
+            ["player"] = PlayerSummary(player, includeDeck: !_fastMode, includeDescriptions: !_fastMode),
             ["player_powers"] = playerPowers?.Count > 0 ? playerPowers : null,
             ["draw_pile_count"] = pcs?.DrawPile?.Cards?.Count ?? 0,
             ["discard_pile_count"] = pcs?.DiscardPile?.Cards?.Count ?? 0,
@@ -2427,6 +2995,7 @@ public class RunSimulator
             try
             {
                 ResetRoomTracking(player);
+                CapturePreRoomEntry("next_act");
                 RunManager.Instance.EnterNextAct().GetAwaiter().GetResult();
                 _syncCtx.Pump();
                 WaitForActionExecutor();
@@ -2490,6 +3059,8 @@ public class RunSimulator
         _pendingCardReward = null;
         _pendingRewards = null;
         _treasureProcessed = false;
+        _roomActionsTaken = 0;
+        _lastEventOptionIndex = null;
         if (player?.Creature != null)
             _lastKnownHp = player.Creature.CurrentHp;
     }
@@ -2558,6 +3129,16 @@ public class RunSimulator
         {
             var nextPoint = mapPoints[nextIdx];
             Log($"Blitz advancing to node {nextIdx}/{mapPoints.Count - 1}: {nextPoint.PointType} ({nextPoint.coord.col},{nextPoint.coord.row})");
+            if (nextPoint.PointType != MapPointType.Monster &&
+                nextPoint.PointType != MapPointType.Elite &&
+                nextPoint.PointType != MapPointType.Boss)
+            {
+                CapturePreRoomEntry("coord", nextPoint.coord.col, nextPoint.coord.row);
+            }
+            else
+            {
+                ClearPreRoomEntry();
+            }
             RunManager.Instance.EnterMapCoord(nextPoint.coord).GetAwaiter().GetResult();
             _syncCtx.Pump();
             WaitForActionExecutor();
@@ -2572,6 +3153,7 @@ public class RunSimulator
         }
 
         Log($"Blitz entering next act (Act {_runState.CurrentActIndex + 2})");
+        CapturePreRoomEntry("next_act");
         RunManager.Instance.EnterNextAct().GetAwaiter().GetResult();
         _syncCtx.Pump();
         WaitForActionExecutor();
@@ -3091,12 +3673,65 @@ public class RunSimulator
         return response;
     }
 
+    private static void AdaptiveWaitStep(ref SpinWait spinner, long startTick)
+    {
+        if (spinner.Count < 4)
+        {
+            spinner.SpinOnce(-1);
+        }
+        else if (Environment.TickCount64 - startTick < 5)
+        {
+            Thread.Yield();
+        }
+        else
+        {
+            Thread.Sleep(1);
+        }
+    }
+
+    private void WaitForRewardConsumed()
+    {
+        var startTick = Environment.TickCount64;
+        var deadline = startTick + 500;
+        var spinner = new SpinWait();
+        while (_cardSelector.IsRewardPending && Environment.TickCount64 < deadline)
+        {
+            _syncCtx.Pump();
+            if (!_cardSelector.IsRewardPending) break;
+            AdaptiveWaitStep(ref spinner, startTick);
+        }
+    }
+
+    private void WaitForRestSiteTask()
+    {
+        var task = _pendingRestSiteTask;
+        if (task == null) return;
+
+        var startTick = Environment.TickCount64;
+        var deadline = startTick + 3000;
+        var spinner = new SpinWait();
+        while (!task.IsCompleted)
+        {
+            _syncCtx.Pump();
+            if (task.IsCompleted) break;
+            if (HasPendingSelection) return;
+            if (Environment.TickCount64 >= deadline)
+                break;
+            AdaptiveWaitStep(ref spinner, startTick);
+        }
+
+        _pendingRestSiteTask = null;
+        _syncCtx.Pump();
+    }
+
     private void WaitForEventOption()
     {
         var task = _pendingEventOptionTask;
         if (task == null) return;
 
-        var deadline = Environment.TickCount64 + 3000;
+        var startTick = Environment.TickCount64;
+        var deadline = startTick + 3000;
+        var spinner = new SpinWait();
         while (!task.IsCompleted)
         {
             _syncCtx.Pump();
@@ -3106,7 +3741,7 @@ public class RunSimulator
                 return;
             if (Environment.TickCount64 >= deadline)
                 throw new TimeoutException("Event option did not finish or reach a selection within 3 seconds");
-            Thread.Sleep(1);
+            AdaptiveWaitStep(ref spinner, startTick);
         }
 
         _pendingEventOptionTask = null;
@@ -3120,7 +3755,9 @@ public class RunSimulator
         var task = _pendingShopPurchaseTask;
         if (task == null) return;
 
-        var deadline = Environment.TickCount64 + 5000;
+        var startTick = Environment.TickCount64;
+        var deadline = startTick + 5000;
+        var spinner = new SpinWait();
         while (!task.IsCompleted)
         {
             _syncCtx.Pump();
@@ -3128,7 +3765,7 @@ public class RunSimulator
             if (HasPendingSelection) return;
             if (Environment.TickCount64 >= deadline)
                 throw new TimeoutException("Shop purchase did not finish or reach a selection within 5 seconds");
-            Thread.Sleep(1);
+            AdaptiveWaitStep(ref spinner, startTick);
         }
 
         _pendingShopPurchaseTask = null;
@@ -3142,7 +3779,9 @@ public class RunSimulator
         var task = _pendingTreasureTask;
         if (task == null) return;
 
-        var deadline = Environment.TickCount64 + 5000;
+        var startTick = Environment.TickCount64;
+        var deadline = startTick + 5000;
+        var spinner = new SpinWait();
         while (!task.IsCompleted)
         {
             _syncCtx.Pump();
@@ -3150,7 +3789,7 @@ public class RunSimulator
             if (HasPendingSelection) return;
             if (Environment.TickCount64 >= deadline)
                 throw new TimeoutException("Treasure reward collection did not finish or reach a selection within 5 seconds");
-            Thread.Sleep(1);
+            AdaptiveWaitStep(ref spinner, startTick);
         }
 
         _pendingTreasureTask = null;
@@ -3202,12 +3841,15 @@ public class RunSimulator
             if (executor.IsRunning)
             {
                 // Pump while waiting for executor
-                int maxPumps = 1000;
-                for (int i = 0; i < maxPumps; i++)
+                var startTick = Environment.TickCount64;
+                var deadline = startTick + 2000;
+                var spinner = new SpinWait();
+                while (executor.IsRunning)
                 {
                     _syncCtx.Pump();
-                    if (!executor.IsRunning) break;
-                    Thread.Sleep(1);
+                    if (!executor.IsRunning || HasPendingSelection) break;
+                    if (Environment.TickCount64 >= deadline) break;
+                    AdaptiveWaitStep(ref spinner, startTick);
                 }
             }
         }
@@ -3219,15 +3861,17 @@ public class RunSimulator
 
     private void SpinWaitForCombatStable()
     {
-        int maxIterations = 200;
-        for (int i = 0; i < maxIterations; i++)
+        var startTick = Environment.TickCount64;
+        var deadline = startTick + 1000;
+        var spinner = new SpinWait();
+        while (Environment.TickCount64 < deadline)
         {
             _syncCtx.Pump();
-            if (!CombatManager.Instance.IsInProgress) return;
+            if (!CombatManager.Instance.IsInProgress || HasPendingSelection) return;
             if (IsPlayPhase()) return;
             WaitForActionExecutor();
-            if (IsPlayPhase() || !CombatManager.Instance.IsInProgress) return;
-            Thread.Sleep(5);
+            if (IsPlayPhase() || !CombatManager.Instance.IsInProgress || HasPendingSelection) return;
+            AdaptiveWaitStep(ref spinner, startTick);
         }
     }
 
@@ -3269,9 +3913,9 @@ public class RunSimulator
         catch { return null; }
     }
 
-    private Dictionary<string, object?> PlayerSummary(Player player)
+    private Dictionary<string, object?> PlayerSummary(Player player, bool includeDeck = true, bool includeDescriptions = true)
     {
-        return new Dictionary<string, object?>
+        var summary = new Dictionary<string, object?>
         {
             ["name"] = _loc.Bilingual("characters", (player.Character?.Id.Entry ?? "IRONCLAD") + ".title"),
             ["hp"] = player.Creature?.CurrentHp ?? 0,
@@ -3285,9 +3929,10 @@ public class RunSimulator
                 var relicDict = new Dictionary<string, object?>
                 {
                     ["name"] = _loc.Relic(r.Id.Entry),
-                    ["description"] = _loc.Bilingual("relics", r.Id.Entry + ".description"),
                     ["vars"] = vars.Count > 0 ? vars : null,
                 };
+                if (includeDescriptions)
+                    relicDict["description"] = _loc.Bilingual("relics", r.Id.Entry + ".description");
                 try
                 {
                     if (r.ShowCounter && r.DisplayAmount >= 0)
@@ -3301,17 +3946,23 @@ public class RunSimulator
                 if (p == null) return null;
                 var pvars = new Dictionary<string, object?>();
                 try { foreach (var dv in p.DynamicVars.Values) pvars[dv.Name] = (int)dv.BaseValue; } catch { }
-                return new Dictionary<string, object?>
+                var pDict = new Dictionary<string, object?>
                 {
                     ["index"] = i,
                     ["name"] = _loc.Potion(p.Id.Entry),
-                    ["description"] = _loc.Bilingual("potions", p.Id.Entry + ".description"),
                     ["vars"] = pvars.Count > 0 ? pvars : null,
                     ["target_type"] = p.TargetType.ToString(),
                 };
+                if (includeDescriptions)
+                    pDict["description"] = _loc.Bilingual("potions", p.Id.Entry + ".description");
+                return pDict;
             }).Where(x => x != null).ToList(),
+            ["max_potions"] = player.MaxPotionCount,
             ["deck_size"] = player.Deck?.Cards?.Count(c => c != null) ?? 0,
-            ["deck"] = player.Deck?.Cards?.Where(c => c != null).Select(c =>
+        };
+        if (includeDeck)
+        {
+            summary["deck"] = player.Deck?.Cards?.Where(c => c != null).Select(c =>
             {
                 var dstats = new Dictionary<string, object?>();
                 try { foreach (var dv in c.DynamicVars.Values) dstats[dv.Name.ToLowerInvariant()] = (int)dv.BaseValue; } catch { }
@@ -3341,24 +3992,29 @@ public class RunSimulator
                     try { if (c.Affliction.Amount != 0) dcard["affliction_amount"] = c.Affliction.Amount; } catch { }
                 }
                 return dcard;
-            }).ToList(),
-        };
+            }).ToList();
+        }
+
+        return summary;
     }
 
     /// <summary>Common context added to every decision point.</summary>
     private Dictionary<string, object?> RunContext()
     {
         if (_runState == null) return new();
+        var actEntry = _runState.Act?.Id.Entry ?? "OVERGROWTH";
         var ctx = new Dictionary<string, object?>
         {
             ["act"] = _runState.CurrentActIndex + 1,
-            ["act_name"] = _loc.Act(_runState.Act?.Id.Entry ?? "OVERGROWTH"),
+            ["act_id"] = actEntry,
+            ["act_name"] = _loc.Act(actEntry),
             ["floor"] = _runState.ActFloor,
             ["room_type"] = _runState.CurrentRoom?.RoomType.ToString(),
             ["game_mode"] = _runState.GameMode.ToString(),
             ["ascension"] = _runState.AscensionLevel,
+            ["max_potions"] = _runState.Players.Count > 0 ? _runState.Players[0].MaxPotionCount : 3,
+            ["in_combat"] = CombatManager.Instance.IsInProgress,
         };
-        // Boss encounter info — use BossEncounter?.Id?.Entry
         try
         {
             var bossIdEntry = _runState.Act?.BossEncounter?.Id?.Entry;
@@ -3620,6 +4276,9 @@ public class RunSimulator
                 harmony.Patch(instanceGetter, new HarmonyMethod(prefix));
                 Console.Error.WriteLine("[INFO] Patched NAudioManager.Instance to stub instance (prevents boss death audio NRE)");
             }
+            // Note: NAudioManager.StopAllLoops() references GodotObject.Call(StringName, Variant[])
+            // which is absent from GodotStubs, so CleanUp() suppresses NAudioManager.Instance to null
+            // while calling RunManager.Instance.CleanUp().
         }
         catch (Exception ex)
         {
@@ -3675,13 +4334,96 @@ public class RunSimulator
         public int PendingMinSelect { get; private set; }
         public int PendingMaxSelect { get; private set; }
         public string PendingPrompt { get; private set; } = "";
+        public string PendingSelectMode { get; private set; } = "";
+        private string _nextSelectMode = "";
+        private string _nextPrompt = "";
         private TaskCompletionSource<IEnumerable<CardModel>>? _pendingTcs;
 
         public bool HasPending => _pendingTcs != null && !_pendingTcs.Task.IsCompleted;
 
+        public void SetNextHint(string selectMode, string prompt)
+        {
+            _nextSelectMode = selectMode ?? "";
+            _nextPrompt = prompt ?? "";
+        }
+
+        private static (string mode, string source) InferFromStackTrace()
+        {
+            try
+            {
+                var st = new System.Diagnostics.StackTrace(1, false);
+                var frames = st.GetFrames();
+                if (frames == null) return ("", "");
+
+                string? cardSelectMethod = null;
+                string? callerInfo = null;
+
+                foreach (var f in frames)
+                {
+                    var m = f.GetMethod();
+                    if (m == null) continue;
+                    var dt = m.DeclaringType?.FullName ?? "";
+                    var name = m.Name ?? "";
+
+                    if (dt.Contains("CardSelectCmd"))
+                    {
+                        var combined = dt + "." + name;
+                        if (combined.Contains("FromDeckForUpgrade") || combined.Contains("FromHandForUpgrade"))
+                            return ("upgrade", "CardSelectCmd.FromDeckForUpgrade");
+                        if (combined.Contains("FromDeckForTransformation"))
+                            return ("transform", "CardSelectCmd.FromDeckForTransformation");
+                        if (combined.Contains("FromDeckForEnchantment"))
+                            return ("enchant", "CardSelectCmd.FromDeckForEnchantment");
+                        if (combined.Contains("FromDeckForRemoval"))
+                            return ("remove", "CardSelectCmd.FromDeckForRemoval");
+                        if (combined.Contains("FromSimpleGridForRewards"))
+                            return ("add", "CardSelectCmd.FromSimpleGridForRewards");
+                        if (combined.Contains("FromChooseACardScreen"))
+                            return ("add", "CardSelectCmd.FromChooseACardScreen");
+                        if (combined.Contains("FromHandForDiscard"))
+                            return ("", "CardSelectCmd.FromHandForDiscard");
+                        if (cardSelectMethod == null)
+                            cardSelectMethod = combined;
+                        continue;
+                    }
+
+                    if (cardSelectMethod != null && dt.StartsWith("MegaCrit.Sts2.Core."))
+                    {
+                        var combined = dt + "." + name;
+                        var low = combined.ToLowerInvariant();
+                        if (callerInfo == null)
+                            callerInfo = combined;
+
+                        if (low.Contains("remove") || low.Contains("purge") || low.Contains("cookrestsiteoption"))
+                            return ("remove", combined);
+                        if (low.Contains("upgrade") || low.Contains("smith"))
+                            return ("upgrade", combined);
+                        if (low.Contains("transform") || low.Contains("astrolabe") || low.Contains("pandora") || low.Contains("claws"))
+                            return ("transform", combined);
+                        if (low.Contains("enchant") || low.Contains("kifuda"))
+                            return ("enchant", combined);
+                        if (low.Contains("dollysmirror") || low.Contains("duplicate") || low.Contains("clone") || low.Contains("dualwield"))
+                            return ("duplicate", combined);
+                        if (low.Contains("blitzrunmodel") || low.Contains("seaglass") || low.Contains("roomfullofcheese") || low.Contains("sealeddeck"))
+                            return ("add", combined);
+                    }
+                }
+                return ("", callerInfo ?? cardSelectMethod ?? "");
+            }
+            catch
+            {
+                return ("", "");
+            }
+        }
+
         public Task<IEnumerable<CardModel>> GetSelectedCards(
             IEnumerable<CardModel> options, int minSelect, int maxSelect)
         {
+            var mode = _nextSelectMode;
+            var prompt = _nextPrompt;
+            _nextSelectMode = "";
+            _nextPrompt = "";
+
             var optList = options.ToList();
             if (optList.Count == 0)
                 return Task.FromResult<IEnumerable<CardModel>>(Array.Empty<CardModel>());
@@ -3690,13 +4432,24 @@ public class RunSimulator
             if (optList.Count == 1 && minSelect >= 1)
                 return Task.FromResult<IEnumerable<CardModel>>(optList);
 
+            if (string.IsNullOrEmpty(mode))
+            {
+                var (inferredMode, source) = InferFromStackTrace();
+                mode = inferredMode;
+                if (string.IsNullOrEmpty(prompt) && !string.IsNullOrEmpty(source))
+                    prompt = source;
+            }
+
             // Store pending selection and wait
             PendingOptions = optList;
             PendingMinSelect = minSelect;
             PendingMaxSelect = maxSelect;
+            PendingSelectMode = mode;
+            PendingPrompt = prompt;
             _pendingTcs = new TaskCompletionSource<IEnumerable<CardModel>>();
 
-            Console.Error.WriteLine($"[SIM] Card selection pending: {optList.Count} options, select {minSelect}-{maxSelect}");
+            if (!_suppressLogs)
+                Console.Error.WriteLine($"[SIM] Card selection pending: {optList.Count} options, select {minSelect}-{maxSelect}, mode={mode}");
 
             // Return the task — the main loop will complete it
             return _pendingTcs.Task;
@@ -3706,6 +4459,8 @@ public class RunSimulator
         {
             var tcs = _pendingTcs;
             PendingOptions = null;
+            PendingSelectMode = "";
+            PendingPrompt = "";
             _pendingTcs = null;
             // Completing the task can immediately open another selection. Clear the
             // old prompt first so we cannot erase that new prompt on return.
@@ -3747,7 +4502,8 @@ public class RunSimulator
             _rewardChoice = -1;
             _rewardWait = new ManualResetEventSlim(false);
 
-            Console.Error.WriteLine($"[SIM] Card reward pending: {options.Count} cards (blocking)");
+            if (!_suppressLogs)
+                Console.Error.WriteLine($"[SIM] Card reward pending: {options.Count} cards (blocking)");
             _rewardWait.Wait(TimeSpan.FromSeconds(300)); // Wait up to 5 min
 
             var choice = _rewardChoice;
@@ -3760,6 +4516,7 @@ public class RunSimulator
         }
 
         public bool HasPendingReward => PendingRewardCards != null && _rewardWait is { IsSet: false };
+        public bool IsRewardPending => PendingRewardCards != null;
 
         public void ResolveReward(int index)
         {
@@ -3771,6 +4528,26 @@ public class RunSimulator
         {
             _rewardChoice = -1;
             _rewardWait?.Set();
+        }
+
+        public void Reset()
+        {
+            var tcs = _pendingTcs;
+            PendingOptions = null;
+            PendingMinSelect = 0;
+            PendingMaxSelect = 0;
+            PendingSelectMode = "";
+            PendingPrompt = "";
+            _nextSelectMode = "";
+            _nextPrompt = "";
+            _pendingTcs = null;
+            tcs?.TrySetResult(Array.Empty<CardModel>());
+
+            _rewardChoice = -1;
+            var rw = _rewardWait;
+            PendingRewardCards = null;
+            _rewardWait = null;
+            rw?.Set();
         }
     }
 
@@ -3810,6 +4587,7 @@ public class RunSimulator
         }
 
         public static MegaCrit.Sts2.Core.Nodes.Audio.NAudioManager? HeadlessAudioManager;
+        public static volatile bool SuppressAudioManager;
 
         /// <summary>
         /// Harmony prefix: return a stub NAudioManager when NGame.Instance is null in headless mode.
@@ -3819,7 +4597,7 @@ public class RunSimulator
         /// </summary>
         public static bool AudioManagerInstancePrefix(ref MegaCrit.Sts2.Core.Nodes.Audio.NAudioManager? __result)
         {
-            __result = HeadlessAudioManager;
+            __result = SuppressAudioManager ? null : HeadlessAudioManager;
             return false;
         }
     }
@@ -4014,6 +4792,36 @@ public class RunSimulator
             }
             catch (Exception ex) { Console.Error.WriteLine($"[WARN] Bundle patch: {ex.Message}"); }
 
+            // Patch CardSelectCmd entrypoints to capture exact select_mode + prompt before ICardSelector.GetSelectedCards
+            try
+            {
+                var csType = typeof(MegaCrit.Sts2.Core.Commands.CardSelectCmd);
+                var bf = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public;
+                PatchMethod(harmony, csType.GetMethod("FromDeckForUpgrade", bf), nameof(LocPatches.CardSelectUpgradePrefix));
+                PatchMethod(harmony, csType.GetMethod("FromDeckForTransformation", bf), nameof(LocPatches.CardSelectTransformPrefix));
+                PatchMethod(harmony, csType.GetMethod("FromDeckForEnchantment", bf, null,
+                    new[] { typeof(IReadOnlyList<CardModel>), typeof(EnchantmentModel), typeof(int), typeof(CardSelectorPrefs) }, null),
+                    nameof(LocPatches.CardSelectEnchantPrefix));
+                var removeMethod = csType.GetMethod("FromDeckForRemoval", bf);
+                if (removeMethod != null)
+                {
+                    var rPre = typeof(LocPatches).GetMethod(nameof(LocPatches.CardSelectRemovePrefix), bf);
+                    var rPost = typeof(LocPatches).GetMethod(nameof(LocPatches.CardSelectRemovePostfix), bf);
+                    harmony.Patch(removeMethod, rPre != null ? new HarmonyMethod(rPre) : null, rPost != null ? new HarmonyMethod(rPost) : null);
+                }
+                PatchMethod(harmony, csType.GetMethod("FromDeckGeneric", bf), nameof(LocPatches.CardSelectDeckGenericPrefix));
+                PatchMethod(harmony, csType.GetMethod("FromSimpleGridForRewards", bf), nameof(LocPatches.CardSelectRewardsGridPrefix));
+                PatchMethod(harmony, csType.GetMethod("FromSimpleGrid", bf), nameof(LocPatches.CardSelectSimpleGridPrefix));
+                PatchMethod(harmony, csType.GetMethod("FromChooseACardScreen", bf), nameof(LocPatches.CardSelectChooseCardPrefix));
+                PatchMethod(harmony, csType.GetMethod("FromHandForUpgrade", bf), nameof(LocPatches.CardSelectHandUpgradePrefix));
+                PatchMethod(harmony, csType.GetMethod("FromHand", bf), nameof(LocPatches.CardSelectHandPrefix));
+                PatchMethod(harmony, csType.GetMethod("FromCombatPile", bf, null,
+                    new[] { typeof(PlayerChoiceContext), typeof(CardPile), typeof(Player), typeof(CardSelectorPrefs), typeof(Func<CardModel, bool>) }, null),
+                    nameof(LocPatches.CardSelectCombatPilePrefix));
+                Console.Error.WriteLine("[INFO] Patched CardSelectCmd mode/prompt hooks");
+            }
+            catch (Exception ex) { Console.Error.WriteLine($"[WARN] CardSelectCmd hooks: {ex.Message}"); }
+
             // Patch Neutralize.OnPlay to avoid NullRef in DamageCmd.Attack().Execute()
             try
             {
@@ -4167,6 +4975,96 @@ public class RunSimulator
         // Static reference so Harmony patch can access the simulator instance
         internal static RunSimulator? _bundleSimRef;
 
+        [ThreadStatic]
+        private static bool _inFromDeckForRemoval;
+
+        private static string ResolvePromptText(LocString? loc)
+        {
+            if (loc == null || loc.IsEmpty) return "";
+            var table = loc.LocTable ?? "";
+            var key = loc.LocEntryKey ?? "";
+            var en = _loc.En(table, key);
+            if (!string.IsNullOrEmpty(en)) return en;
+            return string.IsNullOrEmpty(table) ? key : $"{table}.{key}";
+        }
+
+        private static string InferSelectMode(LocString? loc, string fallback = "")
+        {
+            if (loc == null || loc.IsEmpty) return fallback;
+            var table = loc.LocTable ?? "";
+            var key = loc.LocEntryKey ?? "";
+            var keyUp = key.ToUpperInvariant();
+            var en = (_loc.En(table, key) ?? "").ToLowerInvariant();
+
+            if (keyUp == "TO_DISCARD" || keyUp == "TO_EXHAUST" || keyUp.Contains("DISCARD") || keyUp.Contains("EXHAUST"))
+                return "";
+            if (keyUp == "TO_UPGRADE" || keyUp.Contains("UPGRADE") || en.Contains("upgrade"))
+                return "upgrade";
+            if (keyUp == "TO_REMOVE" || keyUp == "TO_ABSORB" || keyUp.Contains("REMOVE") || en.Contains("remove"))
+                return "remove";
+            if (keyUp == "TO_TRANSFORM" || keyUp.Contains("TRANSFORM") || en.Contains("transform"))
+                return "transform";
+            if (keyUp == "TO_ENCHANT" || keyUp.Contains("ENCHANT") || en.Contains("enchant"))
+                return "enchant";
+            if (keyUp.Contains("DUPLICATE") || keyUp.Contains("CLONE") || keyUp.Contains("COPY") || keyUp.Contains("DOLLYS_MIRROR")
+                || en.Contains("duplicate") || en.Contains("copy") || en.Contains("clone"))
+                return "duplicate";
+            if (keyUp.Contains("BLITZ.NEOW") || keyUp.Contains("SEALED_DECK") || keyUp.Contains("SEA_GLASS")
+                || keyUp.Contains("ROOM_FULL_OF_CHEESE")
+                || en.Contains("add to your deck") || en.Contains("add a card") || en.Contains("replace your starting deck"))
+                return "add";
+            return fallback;
+        }
+
+        private static void RecordSelectHint(string mode, LocString? promptLoc)
+        {
+            _bundleSimRef?._cardSelector.SetNextHint(mode, ResolvePromptText(promptLoc));
+        }
+
+        public static void CardSelectUpgradePrefix(CardSelectorPrefs prefs) =>
+            RecordSelectHint("upgrade", prefs.Prompt);
+
+        public static void CardSelectTransformPrefix(CardSelectorPrefs prefs) =>
+            RecordSelectHint("transform", prefs.Prompt);
+
+        public static void CardSelectEnchantPrefix(CardSelectorPrefs prefs) =>
+            RecordSelectHint("enchant", prefs.Prompt);
+
+        public static void CardSelectRemovePrefix(CardSelectorPrefs prefs)
+        {
+            _inFromDeckForRemoval = true;
+            RecordSelectHint("remove", prefs.Prompt);
+        }
+
+        public static void CardSelectRemovePostfix()
+        {
+            _inFromDeckForRemoval = false;
+        }
+
+        public static void CardSelectDeckGenericPrefix(CardSelectorPrefs prefs)
+        {
+            if (_inFromDeckForRemoval) return;
+            RecordSelectHint(InferSelectMode(prefs.Prompt, ""), prefs.Prompt);
+        }
+
+        public static void CardSelectRewardsGridPrefix(CardSelectorPrefs prefs) =>
+            RecordSelectHint(InferSelectMode(prefs.Prompt, "add"), prefs.Prompt);
+
+        public static void CardSelectSimpleGridPrefix(CardSelectorPrefs prefs) =>
+            RecordSelectHint(InferSelectMode(prefs.Prompt, ""), prefs.Prompt);
+
+        public static void CardSelectChooseCardPrefix() =>
+            _bundleSimRef?._cardSelector.SetNextHint("add", "");
+
+        public static void CardSelectHandUpgradePrefix() =>
+            _bundleSimRef?._cardSelector.SetNextHint("upgrade", _loc.En("gameplay_ui", "CHOOSE_CARD_UPGRADE_HEADER") ?? "Confirm Card to Upgrade");
+
+        public static void CardSelectHandPrefix(CardSelectorPrefs prefs) =>
+            RecordSelectHint(InferSelectMode(prefs.Prompt, ""), prefs.Prompt);
+
+        public static void CardSelectCombatPilePrefix(CardSelectorPrefs prefs) =>
+            RecordSelectHint(InferSelectMode(prefs.Prompt, ""), prefs.Prompt);
+
         public static bool GetLocStringsWithPrefixPrefix(ref IReadOnlyList<LocString> __result)
         {
             __result = new List<LocString>();
@@ -4176,7 +5074,8 @@ public class RunSimulator
 
     private static void Log(string message)
     {
-        Console.Error.WriteLine($"[SIM] {message}");
+        if (!_suppressLogs)
+            Console.Error.WriteLine($"[SIM] {message}");
     }
 
     private static Dictionary<string, object?> Error(string message) =>
@@ -4274,14 +5173,57 @@ public class RunSimulator
     {
         try
         {
-            if (RunManager.Instance.IsInProgress)
-                RunManager.Instance.CleanUp(graceful: true);
+            _cardSelector.Reset();
+            if (_pendingBundleTcs != null)
+            {
+                _pendingBundleTcs.TrySetResult(Array.Empty<CardModel>());
+                _pendingBundleTcs = null;
+                _pendingBundles = null;
+            }
+            YieldPatches.SuppressAudioManager = true;
+            try
+            {
+                if (RunManager.Instance.IsInProgress)
+                {
+                    try
+                    {
+                        RunManager.Instance.CleanUp(graceful: true);
+                    }
+                    catch (MissingMethodException)
+                    {
+                        // NAudioManager.StopAllLoops() throws MissingMethodException against GodotStubs,
+                        // aborting RunManager.CleanUp() before CombatManager.Reset() and Dispose() calls.
+                        // RunManager.CleanUp's finally block still cleared State = null; finish cleanup here.
+                        try { CombatManager.Instance.Reset(graceful: true); } catch { }
+                        try { RunManager.Instance.CombatReplayWriter?.Dispose(); } catch { }
+                        try { RunManager.Instance.ActionQueueSynchronizer?.Dispose(); } catch { }
+                        try { RunManager.Instance.PlayerChoiceSynchronizer?.Dispose(); } catch { }
+                        try { RunManager.Instance.RewardSynchronizer?.Dispose(); } catch { }
+                        try { RunManager.Instance.RewardsSetSynchronizer?.Dispose(); } catch { }
+                        try { RunManager.Instance.RestSiteSynchronizer?.Dispose(); } catch { }
+                        try { RunManager.Instance.FlavorSynchronizer?.Dispose(); } catch { }
+                        try { RunManager.Instance.ChecksumTracker?.Dispose(); } catch { }
+                        try { RunManager.Instance.NetService?.Disconnect(MegaCrit.Sts2.Core.Entities.Multiplayer.NetError.Quit, false); } catch { }
+                    }
+                }
+                if (CombatManager.Instance.DebugOnlyGetState() != null || CombatManager.Instance.IsInProgress)
+                    CombatManager.Instance.Reset(graceful: true);
+            }
+            finally
+            {
+                YieldPatches.SuppressAudioManager = false;
+            }
             _runState = null;
             _combatTurnTimedOut = false;
             _pendingEventOptionTask = null;
             _pendingShopPurchaseTask = null;
             _pendingTreasureTask = null;
+            _pendingRestSiteTask = null;
             _treasureProcessed = false;
+            _turnStarted.Reset();
+            _combatEnded.Reset();
+            ResetRoomTracking();
+            ClearPreRoomEntry();
         }
         catch (Exception ex)
         {

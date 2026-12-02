@@ -13,3 +13,7 @@ obj/
 .obsidian/
 logs/
 saves/*
+models/*.pt
+models/*.bin
+dist/
+__pycache__/

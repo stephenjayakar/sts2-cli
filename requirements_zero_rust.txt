@@ -1,0 +1,12 @@
+# Minimal runtime Python dependencies for the 100% Zero-Rust STS2 Solver
+# (`Sts2Headless` in-engine C# CRN search + 33-Model CPU Macro Jury).
+#
+# CPU-only PyTorch is sufficient for inference (all combat search runs in C#
+# inside Sts2Headless; the 33-Model Macro Jury runs on CPU in Python).
+#
+# Optional CPU-only install (smaller download):
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch>=2.1
+#   pip install numpy>=1.24
+
+numpy>=1.24
+torch>=2.1

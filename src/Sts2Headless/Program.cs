@@ -1,5 +1,8 @@
+using System.Buffers;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -13,6 +16,12 @@ class Program
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         WriteIndented = false,
     };
+
+    [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+    private static extern uint TimeBeginPeriod(uint uMilliseconds);
+
+    [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+    private static extern uint TimeEndPeriod(uint uMilliseconds);
 
     /// <summary>
     /// Locate the directory containing sts2.dll: STS2_LIB env, walk up from BaseDirectory, then BaseDirectory/lib.
@@ -40,6 +49,28 @@ class Program
     }
 
     static void Main(string[] args)
+    {
+        bool timerBoosted = false;
+        if (OperatingSystem.IsWindows())
+        {
+            try { timerBoosted = TimeBeginPeriod(1) == 0; }
+            catch { }
+        }
+        try
+        {
+        RunMainLoop();
+        }
+        finally
+        {
+            if (timerBoosted)
+            {
+                try { TimeEndPeriod(1); }
+                catch { }
+            }
+        }
+    }
+
+    static void RunMainLoop()
     {
         // Prevent unhandled exceptions from crashing the process
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -75,12 +106,12 @@ class Program
         var sim = new RunSimulator();
         WriteLine(new Dictionary<string, object?> { ["type"] = "ready", ["version"] = "0.2.0" });
 
+        using var reader = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096);
         string? line;
-        while ((line = Console.ReadLine()) != null)
+        while ((line = reader.ReadLine()) != null)
         {
             line = line.Trim();
             if (string.IsNullOrEmpty(line)) continue;
-
             Dictionary<string, object?>? result;
             try
             {
@@ -119,7 +150,9 @@ class Program
                     cmd.TryGetProperty("ascension", out var asc) ? asc.GetInt32() : 0,
                     cmd.TryGetProperty("seed", out var s) ? s.GetString() : null,
                     cmd.TryGetProperty("lang", out var lang) ? lang.GetString() ?? "en" : "en",
-                    cmd.TryGetProperty("game_mode", out var gm) ? gm.GetString() ?? "Standard" : "Standard"
+                    cmd.TryGetProperty("game_mode", out var gm) ? gm.GetString() ?? "Standard" : "Standard",
+                    cmd.TryGetProperty("fast_mode", out var fm) && fm.ValueKind == JsonValueKind.True,
+                    cmd.TryGetProperty("act1", out var act1Prop) && act1Prop.ValueKind == JsonValueKind.String ? act1Prop.GetString() : null
                 );
 
             case "action":
@@ -193,6 +226,154 @@ class Program
                 return sim.SaveCheckpoint(outputPath);
             }
 
+            case "save_state":
+                return sim.SaveState();
+
+            case "load_state":
+            {
+                var stateJson = cmd.TryGetProperty("state_json", out var sj) ? sj.GetString() : null;
+                if (string.IsNullOrEmpty(stateJson))
+                    return new Dictionary<string, object?> { ["type"] = "error", ["message"] = "load_state requires 'state_json'" };
+                string? reseedRng = null;
+                if (cmd.TryGetProperty("reseed_rng", out var rr) && rr.ValueKind != JsonValueKind.Null)
+                {
+                    reseedRng = rr.ValueKind == JsonValueKind.String ? rr.GetString() : rr.GetRawText();
+                }
+                var loadLang = cmd.TryGetProperty("lang", out var le) && le.ValueKind == JsonValueKind.String ? le.GetString() : null;
+                return sim.LoadState(stateJson, reseedRng, loadLang);
+            }
+
+            case "cache_combat_checkpoint":
+            {
+                var stateJson = cmd.TryGetProperty("state_json", out var sj) && sj.ValueKind == JsonValueKind.String
+                    ? sj.GetString()
+                    : null;
+                if (string.IsNullOrEmpty(stateJson))
+                    return new Dictionary<string, object?> { ["type"] = "error", ["message"] = "cache_combat_checkpoint requires 'state_json'" };
+                var transitions = cmd.TryGetProperty("transitions", out var trEl)
+                    ? ReplayAction.ParseList(trEl)
+                    : new List<ReplayAction>();
+                return sim.CacheCombatCheckpoint(stateJson, transitions);
+            }
+
+            case "eval_combat_candidates":
+            {
+                var history = cmd.TryGetProperty("history", out var hEl)
+                    ? ReplayAction.ParseList(hEl)
+                    : new List<ReplayAction>();
+                var candidates = cmd.TryGetProperty("candidates", out var cEl)
+                    ? ReplayAction.ParseList(cEl)
+                    : new List<ReplayAction>();
+                var crnSeeds = new List<ulong>();
+                if (cmd.TryGetProperty("crn_seeds", out var seedsEl) && seedsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var sEl in seedsEl.EnumerateArray())
+                    {
+                        if (sEl.ValueKind == JsonValueKind.Number)
+                        {
+                            if (sEl.TryGetUInt64(out var uv)) crnSeeds.Add(uv);
+                            else if (sEl.TryGetInt64(out var lv)) crnSeeds.Add(unchecked((ulong)lv));
+                        }
+                    }
+                }
+                int horizon = cmd.TryGetProperty("horizon", out var horEl) && horEl.ValueKind == JsonValueKind.Number ? horEl.GetInt32() : 4;
+                int act = cmd.TryGetProperty("act", out var actEl) && actEl.ValueKind == JsonValueKind.Number ? actEl.GetInt32() : 1;
+                int floor = cmd.TryGetProperty("floor", out var flEl) && flEl.ValueKind == JsonValueKind.Number ? flEl.GetInt32() : 1;
+                int roomType = cmd.TryGetProperty("room_type", out var rtEl) && rtEl.ValueKind == JsonValueKind.Number ? rtEl.GetInt32() : 0;
+                int bossId = cmd.TryGetProperty("boss_id", out var biEl) && biEl.ValueKind == JsonValueKind.Number ? biEl.GetInt32() : 0;
+                float richAzW = cmd.TryGetProperty("rich_az_w", out var razEl) && razEl.ValueKind == JsonValueKind.Number ? (float)razEl.GetDouble() : 4200.0f;
+                float richHpW = cmd.TryGetProperty("rich_hp_w", out var rhpEl) && rhpEl.ValueKind == JsonValueKind.Number ? (float)rhpEl.GetDouble() : 40.0f;
+                float richRunW = cmd.TryGetProperty("rich_run_w", out var rrnEl) && rrnEl.ValueKind == JsonValueKind.Number ? (float)rrnEl.GetDouble() : 1100.0f;
+                float azPolW = cmd.TryGetProperty("az_pol_w", out var apEl) && apEl.ValueKind == JsonValueKind.Number ? (float)apEl.GetDouble() : 35.0f;
+                int potionsUsed = cmd.TryGetProperty("potions_used_this_combat", out var puEl) && puEl.ValueKind == JsonValueKind.Number ? puEl.GetInt32() : 0;
+                return sim.EvalCombatCandidates(
+                    history, candidates, crnSeeds, horizon,
+                    act, floor, roomType, bossId,
+                    richAzW, richHpW, richRunW, azPolW,
+                    potionsUsed);
+            }
+
+            case "eval_combat_turn_beam":
+            {
+                var history = cmd.TryGetProperty("history", out var hEl)
+                    ? ReplayAction.ParseList(hEl)
+                    : new List<ReplayAction>();
+                var rootCands = cmd.TryGetProperty("root_candidates", out var rcEl)
+                    ? ReplayAction.ParseList(rcEl)
+                    : new List<ReplayAction>();
+                ulong beamSeed = 1UL;
+                if (cmd.TryGetProperty("beam_seed", out var bsEl) && bsEl.ValueKind == JsonValueKind.Number)
+                {
+                    if (bsEl.TryGetUInt64(out var uv)) beamSeed = uv;
+                    else if (bsEl.TryGetInt64(out var lv)) beamSeed = unchecked((ulong)lv);
+                }
+                int beamWidth = cmd.TryGetProperty("beam_width", out var bwEl) && bwEl.ValueKind == JsonValueKind.Number ? bwEl.GetInt32() : 4;
+                int maxDepth = cmd.TryGetProperty("max_depth", out var mdEl) && mdEl.ValueKind == JsonValueKind.Number ? mdEl.GetInt32() : 6;
+                int maxNodeEvals = cmd.TryGetProperty("max_node_evals", out var meEl) && meEl.ValueKind == JsonValueKind.Number ? meEl.GetInt32() : 28;
+                int maxReturnLines = cmd.TryGetProperty("max_return_lines", out var mrEl) && mrEl.ValueKind == JsonValueKind.Number ? mrEl.GetInt32() : 6;
+                int act = cmd.TryGetProperty("act", out var actEl) && actEl.ValueKind == JsonValueKind.Number ? actEl.GetInt32() : 1;
+                int floor = cmd.TryGetProperty("floor", out var flEl) && flEl.ValueKind == JsonValueKind.Number ? flEl.GetInt32() : 1;
+                int roomType = cmd.TryGetProperty("room_type", out var rtEl) && rtEl.ValueKind == JsonValueKind.Number ? rtEl.GetInt32() : 0;
+                int bossId = cmd.TryGetProperty("boss_id", out var biEl) && biEl.ValueKind == JsonValueKind.Number ? biEl.GetInt32() : 0;
+                float richAzW = cmd.TryGetProperty("rich_az_w", out var razEl) && razEl.ValueKind == JsonValueKind.Number ? (float)razEl.GetDouble() : 4200.0f;
+                float richHpW = cmd.TryGetProperty("rich_hp_w", out var rhpEl) && rhpEl.ValueKind == JsonValueKind.Number ? (float)rhpEl.GetDouble() : 40.0f;
+                float richRunW = cmd.TryGetProperty("rich_run_w", out var rrnEl) && rrnEl.ValueKind == JsonValueKind.Number ? (float)rrnEl.GetDouble() : 1100.0f;
+                float azPolW = cmd.TryGetProperty("az_pol_w", out var apEl) && apEl.ValueKind == JsonValueKind.Number ? (float)apEl.GetDouble() : 35.0f;
+                int potionsUsed = cmd.TryGetProperty("potions_used_this_combat", out var puEl) && puEl.ValueKind == JsonValueKind.Number ? puEl.GetInt32() : 0;
+                return sim.EvalCombatTurnBeam(
+                    history, rootCands, beamSeed,
+                    beamWidth, maxDepth, maxNodeEvals, maxReturnLines,
+                    act, floor, roomType, bossId,
+                    richAzW, richHpW, richRunW, azPolW,
+                    potionsUsed);
+            }
+
+            case "eval_combat_sequences":
+            {
+                var history = cmd.TryGetProperty("history", out var hEl)
+                    ? ReplayAction.ParseList(hEl)
+                    : new List<ReplayAction>();
+                var sequences = cmd.TryGetProperty("sequences", out var seqEl)
+                    ? ReplaySequence.ParseList(seqEl)
+                    : new List<ReplaySequence>();
+                var crnSeeds = new List<ulong>();
+                if (cmd.TryGetProperty("crn_seeds", out var seedsEl) && seedsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var sEl in seedsEl.EnumerateArray())
+                    {
+                        if (sEl.ValueKind == JsonValueKind.Number)
+                        {
+                            if (sEl.TryGetUInt64(out var uv)) crnSeeds.Add(uv);
+                            else if (sEl.TryGetInt64(out var lv)) crnSeeds.Add(unchecked((ulong)lv));
+                        }
+                    }
+                }
+                int horizon = cmd.TryGetProperty("horizon", out var horEl) && horEl.ValueKind == JsonValueKind.Number ? horEl.GetInt32() : 4;
+                int act = cmd.TryGetProperty("act", out var actEl) && actEl.ValueKind == JsonValueKind.Number ? actEl.GetInt32() : 1;
+                int floor = cmd.TryGetProperty("floor", out var flEl) && flEl.ValueKind == JsonValueKind.Number ? flEl.GetInt32() : 1;
+                int roomType = cmd.TryGetProperty("room_type", out var rtEl) && rtEl.ValueKind == JsonValueKind.Number ? rtEl.GetInt32() : 0;
+                int bossId = cmd.TryGetProperty("boss_id", out var biEl) && biEl.ValueKind == JsonValueKind.Number ? biEl.GetInt32() : 0;
+                float richAzW = cmd.TryGetProperty("rich_az_w", out var razEl) && razEl.ValueKind == JsonValueKind.Number ? (float)razEl.GetDouble() : 4200.0f;
+                float richHpW = cmd.TryGetProperty("rich_hp_w", out var rhpEl) && rhpEl.ValueKind == JsonValueKind.Number ? (float)rhpEl.GetDouble() : 40.0f;
+                float richRunW = cmd.TryGetProperty("rich_run_w", out var rrnEl) && rrnEl.ValueKind == JsonValueKind.Number ? (float)rrnEl.GetDouble() : 1100.0f;
+                float azPolW = cmd.TryGetProperty("az_pol_w", out var apEl) && apEl.ValueKind == JsonValueKind.Number ? (float)apEl.GetDouble() : 35.0f;
+                int potionsUsed = cmd.TryGetProperty("potions_used_this_combat", out var puEl) && puEl.ValueKind == JsonValueKind.Number ? puEl.GetInt32() : 0;
+                return sim.EvalCombatSequences(
+                    history, sequences, crnSeeds, horizon,
+                    act, floor, roomType, bossId,
+                    richAzW, richHpW, richRunW, azPolW,
+                    potionsUsed);
+            }
+
+            case "debug_extract_features":
+            {
+                int act = cmd.TryGetProperty("act", out var actEl) && actEl.ValueKind == JsonValueKind.Number ? actEl.GetInt32() : 1;
+                int floor = cmd.TryGetProperty("floor", out var flEl) && flEl.ValueKind == JsonValueKind.Number ? flEl.GetInt32() : 1;
+                int roomType = cmd.TryGetProperty("room_type", out var rtEl) && rtEl.ValueKind == JsonValueKind.Number ? rtEl.GetInt32() : 0;
+                int bossId = cmd.TryGetProperty("boss_id", out var biEl) && biEl.ValueKind == JsonValueKind.Number ? biEl.GetInt32() : 0;
+                return sim.DebugExtractFeatures(act, floor, roomType, bossId);
+            }
+
             case "quit":
             {
                 var outputPath = cmd.TryGetProperty("path", out var op) ? op.GetString() : null;
@@ -231,9 +412,19 @@ class Program
         }
     }
 
+    private static readonly Stream StdOut = Console.OpenStandardOutput();
+    private static readonly ArrayBufferWriter<byte> OutBuffer = new(16384);
+    private static readonly byte[] NewLineByte = { (byte)'\n' };
+
     static void WriteLine(Dictionary<string, object?> data)
     {
-        Console.Out.WriteLine(JsonSerializer.Serialize(data, JsonOpts));
-        Console.Out.Flush();
+        OutBuffer.Clear();
+        using (var writer = new Utf8JsonWriter(OutBuffer))
+        {
+            JsonSerializer.Serialize(writer, data, JsonOpts);
+        }
+        OutBuffer.Write(NewLineByte);
+        StdOut.Write(OutBuffer.WrittenSpan);
+        StdOut.Flush();
     }
 }

@@ -1,5 +1,7 @@
 # sts2-cli
 
+> **Defect Blitz AI (`defect-blitz-ai` branch):** See [HOW_TO_RUN_THE_MODEL.md](HOW_TO_RUN_THE_MODEL.md) to run the zero-`rust_sim` Defect Blitz solver locally against your Steam copy of Slay the Spire 2.
+
 <details open>
 <summary><b>English</b></summary>
 
